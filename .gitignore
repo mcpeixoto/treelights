@@ -1,0 +1,5 @@
+.venv/
+.cert/
+__pycache__/
+# photos of the house stay on this Mac
+capturas/
