@@ -123,6 +123,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms)),
 // ---- controls
 function paint() {
   if (!map) return;
+  $('stats').textContent = typeof st.ma === 'number' ? 'Stats, ' + amps(st.ma) : 'Stats';
   const p = map.programs.find((q) => q.id === st.program) || { name: 'Our tree', needs: [] };
   $('now').textContent = st.on === false ? 'Lights off' : p.name;
   const s = $('state');
@@ -362,12 +363,109 @@ $('undohome').onclick = async () => {
   if (undo) await set({ home: undo });
   said('Back to ' + homeName(st.home) + '.', null);
 };
+// ---- numbers from the light box
+const amps = (ma) => (ma / 1000).toFixed(1) + ' A',
+  ago = (s) => {
+    const d = Math.floor(s / 86400),
+      h = Math.floor(s / 3600) % 24,
+      m = Math.floor(s / 60) % 60;
+    return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : `${Math.floor(s)} s`;
+  };
+function drawStats(s) {
+  const some = (v, f) => (v === null || v === undefined ? 'Not reported' : f(v)),
+    tile = (value, name) => el('div', {}, el('b', { textContent: value }), el('small', { textContent: name }));
+  $('statnote').textContent = !s.known
+    ? 'The light box has not answered yet.'
+    : s.online
+      ? 'Live, updated every 3 seconds.'
+      : `Not answering. These numbers are ${ago(s.age)} old.`;
+  for (const k of ['big', 'facts']) $(k).hidden = !s.known;
+  $('chart').parentElement.hidden = !s.known;
+  if (!s.known) return;
+  $('big').replaceChildren(
+    tile(amps(s.ma), 'Current'),
+    tile(Math.round((s.ma / 1000) * s.volts) + ' W', `Power at ${s.volts} V`),
+    tile(s.limit ? Math.round((100 * s.ma) / s.limit) + '%' : 'None', s.limit ? `Of the ${amps(s.limit)} limit` : 'Limit'),
+  );
+  $('chartname').textContent = `Last 30 minutes: average ${amps(s.mean)}, highest ${amps(s.peak)}`;
+  $('facts').replaceChildren(
+    ...[
+      ['Temperature', s.temperature === null ? 'No sensor in this light box' : s.temperature + ' °C'],
+      ['Pictures per second', some(s.fps, (v) => `${v} shown, ${s.sent} sent`)],
+      ['Connection', s.link === 'cable' ? 'Network cable' : s.link === 'wifi' ? 'Wi-Fi' : 'None'],
+      ...(s.link === 'cable' ? [] : [['Wi-Fi signal', some(s.signal, (v) => `${v}% (${s.rssi} dBm, channel ${s.channel})`)]]),
+      ['Questions answered', s.answers + '%'],
+      ['Running for', ago(s.uptime)],
+      ['Free memory', some(s.memory, (v) => Math.round(v / 1024) + ' KB')],
+      ['Storage', some(s.disk[0], (v) => `${v} of ${s.disk[1]} KB used`)],
+      ['Processor', `${s.chip}, ${s.clock} MHz`],
+      ['Lights', s.lights],
+      ['Model', s.product],
+      ['Software', 'WLED ' + s.version],
+      ['Address', s.address],
+    ].map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))),
+  );
+  const c = $('chart'),
+    k = devicePixelRatio || 1,
+    w = c.clientWidth,
+    h = c.clientHeight,
+    g = c.getContext('2d'),
+    top = Math.max(s.limit, s.peak, 1000) * 1.1,
+    X = (t) => 34 + (w - 34) * (1 + t / s.span),
+    Y = (ma) => h - 6 - ((h - 12) * ma) / top;
+  c.width = w * k;
+  c.height = h * k;
+  g.scale(k, k);
+  g.font = '12px system-ui';
+  g.fillStyle = '#a9b8ad';
+  g.textBaseline = 'middle';
+  g.lineWidth = 1;
+  const rule = (ma, color, dash) => {
+    g.strokeStyle = color;
+    g.setLineDash(dash);
+    g.beginPath();
+    g.moveTo(34, Y(ma));
+    g.lineTo(w, Y(ma));
+    g.stroke();
+    g.fillText(amps(ma).replace('.0', ''), 0, Y(ma));
+  };
+  rule(0, '#2c3d34', []);
+  if (s.limit) rule(s.limit, '#e2574c', [5, 4]);
+  g.setLineDash([]);
+  g.strokeStyle = '#f0b94a';
+  g.lineWidth = 2;
+  g.beginPath();
+  s.history.forEach(([t, ma], i) => {
+    const gap = !i || t - s.history[i - 1][0] > 20;
+    g[gap ? 'moveTo' : 'lineTo'](X(t), Y(ma));
+  });
+  g.stroke();
+}
+let look = 0;
+$('stats').onclick = async () => {
+  const mine = ++look;
+  $('statbox').hidden = false;
+  $('statclose').focus({ preventScroll: true });
+  while (mine === look && !$('statbox').hidden) {
+    try {
+      const r = await fetch('stats');
+      if (!r.ok) throw 0;
+      drawStats(await r.json());
+    } catch (e) {
+      $('statnote').textContent = 'The tree computer is not answering.';
+    }
+    await wait(3000);
+  }
+};
+$('statclose').onclick = () => {
+  $('statbox').hidden = true;
+};
 // ---- a new version on the tree computer: reload, but never in the middle of something
 let version = null;
 function fresh() {
   if (!st.version) return;
   version = version || st.version;
-  const busy = stream || mic || drag || busyInput() || ['planner', 'setup', 'scanbox'].some((k) => !$(k).hidden);
+  const busy = stream || mic || drag || busyInput() || ['planner', 'setup', 'scanbox', 'statbox'].some((k) => !$(k).hidden);
   if (version !== st.version && !busy) location.reload();
 }
 // ---- routine and hours

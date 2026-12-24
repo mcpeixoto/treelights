@@ -3,7 +3,7 @@ import http.client, json, pathlib, sys, threading
 import numpy as np, pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
-from treelights import app, lights, scan, treemap
+from treelights import app, lights, scan, stats, treemap
 from treelights.programs import BANDS, N, PROGRAMS, Sound, load, make
 
 
@@ -390,3 +390,38 @@ def test_six_to_midnight_every_day():
     for d in range(6):
         assert app.window(w, at(d, "18:00")) and app.window(w, at(d, "23:59"))
         assert not app.window(w, at(d, "00:00")) and not app.window(w, at(d, "17:59"))
+
+
+INFO = {
+    "ver": "0.15.4",
+    "leds": {"count": 600, "pwr": 3400, "fps": 40, "maxpwr": 6000},
+    "wifi": {"rssi": -57, "signal": 86, "channel": 1},
+    "uptime": 100,
+    "u": {"AGC Gain": [4.8, "x"]},
+}
+
+
+def test_stats_keep_half_an_hour_and_count_missed_answers():
+    s = stats.Stats()
+    assert s.view(0) == {"known": False}
+    for n in range(1000):
+        s.add({**INFO, "leds": {**INFO["leds"], "pwr": 9000 if n == 0 else 2000 + n}}, 1000 + 3 * n)
+    s.add(None, 4001)
+    v = s.view(4003)
+    assert v["ma"] == 2999 and v["peak"] == 2999 and v["limit"] == 6000 and v["answers"] == 99 and v["age"] == 6
+    assert -stats.SPAN <= v["history"][0][0] < v["history"][-1][0] <= 0
+
+
+def test_temperature_is_never_made_up():
+    assert stats.temperature(INFO) is None
+    assert stats.temperature({}) is None
+    assert stats.temperature({"u": {"Temperature": ["Error!"]}}) is None
+    assert stats.temperature({"u": {"Temperature": [41.26, "°C"]}}) == 41.3
+    assert stats.temperature({"u": {"Internal Temperature": [122, "°F"]}}) == 50
+
+
+def test_stats_page(web, eng):
+    eng.stats.add(INFO)
+    code, body = call(web, "GET", "/stats")
+    d = json.loads(body)
+    assert code == 200 and d["ma"] == 3400 and d["temperature"] is None and "sent" in d and "online" in d
