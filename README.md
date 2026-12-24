@@ -83,12 +83,20 @@ always work: what you choose by hand stays until the next start or end time.
 "Maximum PSU current") and keeps its own estimate just under it. Raise that limit only if the power supply, the plug and
 the wires are all rated for it, and go up in steps. A plug that gets warm is a reason to stop.
 
+## Stats
+
+Tap **Stats** under the 3D view for the current, power, limit, a 30 minute chart, Wi-Fi signal, memory and more. The current
+is WLED's own estimate, not a measurement. A temperature shows only if the controller has a sensor that WLED reports.
+
+If the controller becomes slow after you change its current limit, restart it.
+
 ## How it works
 
 | File | Job |
 |---|---|
 | `treelights/programs.py` | All the shows, and the beat detection |
 | `treelights/app.py` | Runs the show 40 times a second, limits power, serves the page |
+| `treelights/stats.py` | Keeps the numbers for the Stats panel |
 | `treelights/person.py` | Finds a person in the picture (Apple Vision on a Mac, MediaPipe on Linux) |
 | `treelights/lights.py`, `dhcp.py` | Talks to the controller (DDP) |
 | `treelights/scan.py`, `solve.py`, `treemap.py` | Scan, 3D reconstruction, clean-up |

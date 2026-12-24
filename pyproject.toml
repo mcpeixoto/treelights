@@ -1,6 +1,6 @@
 [project]
 name = "treelights"
-version = "1.0.0"
+version = "1.4.0"
 description = "Animate a real Christmas tree in 3D from a tablet or phone"
 readme = "README.md"
 license = { file = "LICENSE" }

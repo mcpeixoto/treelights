@@ -5,6 +5,7 @@ import datetime, hashlib, http.server, json, os, pathlib, random, signal, socket
 import numpy as np
 from . import lights, treemap
 from .programs import BANDS, N, PROGRAMS, load, make
+from .stats import Stats
 
 HERE = pathlib.Path(__file__).parent.parent
 PORT = int(os.environ.get("TREE_PORT", 8000))
@@ -116,6 +117,7 @@ class Engine:
         except (OSError, ValueError):
             pass
         self.limit(1500)
+        self.stats = Stats()
         self.scene = load()
         self.out = np.zeros((N, 3), np.uint8)
         self.gain = 1.0
@@ -360,6 +362,7 @@ class Engine:
         up = 1e9
         while True:
             i = lights.info()
+            self.stats.add(i)
             before = self.wled_bri
             if i:
                 self.limit(i["leds"].get("maxpwr") or 1500)
@@ -464,6 +467,7 @@ def status():
         "step": E.step,
         "note": NOTE["text"],
         "limited": bool(E.gain < 0.97),
+        "ma": (E.stats.info or {"leds": {}})["leds"].get("pwr") if E.online else None,
         "error": E.error,
     }
 
@@ -517,6 +521,10 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.out(repr(time.time()).encode())
         if n == "status":
             return self.out(status())
+        if n == "stats":
+            return self.out(
+                {**E.stats.view(), "online": bool(E.online), "link": lights.link_kind(), "sent": round(E.fps)}
+            )
         if n == "colors":
             return self.out(E.out.tobytes(), kind="application/octet-stream")
         if n == "map":

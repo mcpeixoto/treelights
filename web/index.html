@@ -32,7 +32,8 @@
         <div id="view">
           <button id="home" type="button">Front view</button
           ><button id="spin" type="button" aria-pressed="false">Rotate</button
-          ><button id="front" type="button" hidden>Make this the front</button>
+          ><button id="front" type="button" hidden>Make this the front</button
+          ><button id="stats" type="button">Stats</button>
         </div>
       </section>
       <section id="panel">
@@ -99,6 +100,20 @@
           <h3>Tap to add</h3>
           <div id="gallery"></div>
         </section>
+      </div>
+    </div>
+    <div id="statbox" class="cover" hidden role="dialog" aria-modal="true" aria-label="Light box stats">
+      <div class="sheet">
+        <h2>Light box</h2>
+        <p id="statnote" role="status"></p>
+        <div id="big"></div>
+        <figure>
+          <figcaption id="chartname"></figcaption>
+          <canvas id="chart" role="img" aria-label="Current over the last 30 minutes"></canvas>
+        </figure>
+        <dl id="facts"></dl>
+        <p class="hint">Current and power are the light box's own estimate, not a measurement.</p>
+        <button id="statclose" type="button">Close</button>
       </div>
     </div>
     <div id="setup" class="cover" hidden role="dialog" aria-modal="true" aria-label="Setup">
