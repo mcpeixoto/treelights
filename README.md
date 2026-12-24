@@ -58,8 +58,10 @@ because the computer made it itself. Accept it: browsers only allow the camera a
 
 | How | What to do |
 |---|---|
-| Wi-Fi | On the page: Setup, then "Wi-Fi for the light box". Or set `TREE_LIGHTS=wled-abc123.local` |
+| Already on your Wi-Fi | `TREE_LIGHTS=wled-abc123.local ./start.sh`, with the name or address of your WLED |
 | Direct network cable (Mac) | Plug it in. The program gives the controller an address. Set `TREE_CABLE` if the adapter is not `en9` |
+
+While it is on the cable, you can put it on Wi-Fi from the page: Setup, then "Wi-Fi for the light box".
 
 | Setting (environment) | Default | Meaning |
 |---|---|---|
