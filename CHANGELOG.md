@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.5.1
+- The live tree moves smoothly over a slow connection, and recovers by itself when the connection drops.
+
 ## 1.5.0
 - Works with 100 to 1976 lights (`TREE_COUNT`), not only 600.
 - Your own scan is kept in `data/my_tree.json`, so updates never touch it.

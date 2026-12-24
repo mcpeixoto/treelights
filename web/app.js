@@ -1,6 +1,12 @@
 'use strict';
 const $ = (id) => document.getElementById(id),
-  post = (u, b, h) => fetch(u, { method: 'POST', body: b, headers: h || {} });
+  post = (u, b, h) => fetch(u, { method: 'POST', body: b, headers: h || {} }),
+  // a dropped connection must fail soon, not leave the page waiting
+  get = (u, ms = 6000) => {
+    const c = new AbortController(),
+      t = setTimeout(() => c.abort(), ms);
+    return fetch(u, { signal: c.signal }).finally(() => clearTimeout(t));
+  };
 const SWATCH = {
   vortex: '#f33,#fc3,#3d6,#3bf,#b4f',
   fireworks: '#b3f,#fd6,#4f6',
@@ -93,7 +99,7 @@ async function set(d) {
 async function poll() {
   for (;;) {
     try {
-      const r = await fetch('status');
+      const r = await get('status');
       if (!r.ok) throw 0;
       const s = await r.json();
       bad = 0;
@@ -108,14 +114,33 @@ async function poll() {
   }
 }
 async function pull() {
-  for (;;) {
+  // far from home an answer is slow, so ask again before the last one is back
+  const most = 4;
+  let flying = 0,
+    sent = 0,
+    shown = 0,
+    trip = 0,
+    failed = false;
+  const ask = async (n, t = performance.now()) => {
+    flying++;
     try {
-      const r = await fetch('colors');
-      if (r.ok) colors = new Uint8Array(await r.arrayBuffer());
+      const r = await get('colors');
+      if (!r.ok) throw 0;
+      const c = new Uint8Array(await r.arrayBuffer());
+      trip += (performance.now() - t - trip) * 0.2;
+      failed = false;
+      if (n > shown) {
+        shown = n;
+        colors = c;
+      }
     } catch (e) {
-      await wait(800);
+      failed = true;
     }
-    await wait(document.hidden ? 700 : 45);
+    flying--;
+  };
+  for (;;) {
+    if (flying < (document.hidden || failed ? 1 : most)) ask(++sent);
+    await wait(failed ? 800 : document.hidden ? 700 : Math.max(45, Math.min(250, trip / most)));
   }
 }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms)),
