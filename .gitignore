@@ -1,5 +1,13 @@
 .venv/
 .cert/
 __pycache__/
-# photos of the house stay on this Mac
+*.egg-info/
+# photos of the house stay on this computer
 capturas/
+# local state
+settings.json
+controller.json
+data/views.json
+app.log
+.app.pid
+contact_sheet.png

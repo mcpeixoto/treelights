@@ -1,19 +1,113 @@
-# LuzesNatal
+# Tree lights
 
-600 WS2811 lights on a Christmas tree (1-500) and staircase (501-600), driven by a GLEDOPTO GL-C-616WL (WLED) and mapped in 3D with a tablet camera.
+Turn a real Christmas tree into a 3D display. Walk around it with a tablet camera once, and the program works out where
+every light is in space. Then pick a show from any phone or tablet, play music to it, or stand in front of the camera
+and see yourself on the tree.
 
-| File | What it does |
+![3D shows: vortex, fireworks, cube and planets](docs/3d.gif)
+
+**44 programs in six groups:** 3D, Christmas, Nature, Words, You (camera) and Music (microphone).
+
+| Christmas and nature | Music |
 |---|---|
-| `dhcp_en9.py` | Gives the controller its address (169.254.73.66) over the direct network cable |
-| `camara.py` | Camera page: `http://<Mac Wi-Fi IP>:8000` on a tablet, `http://localhost:18791` on this Mac |
-| `luzes.py` | Sends frames to the lights (DDP) and reads the camera |
-| `calibrar.py` | One-angle map with a still camera, writes `arvore.json` |
-| `varrer3d.py` | Hand-held scan from many angles, writes `vistas.json` |
-| `resolver3d.py` | Computes 3D positions from the scan, writes `arvore3d.json` |
-| `espetaculo.py` | Tree show: name, spiral, tree, snow |
-| `animar.py` | First effects, for the lights on the floor (`mapa.json`) |
-| `backup/` | Factory settings of the controller |
+| ![Classic tree, candy cane, gift wrap and fire](docs/christmas.gif) | ![Party, equalizer, beat waves and disco](docs/music.gif) |
 
-Setup: `uv venv .venv && uv pip install --python .venv/bin/python opencv-python-headless numpy scipy pillow`
+**You, on the tree:** dance to the beat, catch fire, leave echoes, or become a stick figure.
 
-Power: keep WLED's limit at 1500 mA until the 5.5 x 2.5 mm, 7 A adapter replaces the 2.1 mm one.
+![Dance with me, human torch, time echo and stick dancer](docs/you.gif)
+
+*The pictures are drawn from a real scanned tree. The person in them is made up.*
+
+## What you need
+
+- Addressable LED strings (WS2811 or similar) on a [WLED](https://kno.wled.ge) controller. This one is a GLEDOPTO GL-C-616WL with 600 lights.
+- A Mac or a Linux computer on the same network. It does all the work, and camera pictures never leave it.
+- A phone or tablet with a normal browser. There is nothing to install on it.
+
+## Start
+
+Linux needs Python 3.11 or 3.12. A Mac can also use 3.13.
+
+```bash
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e '.[dev]'
+```
+
+```bash
+./start.sh
+```
+
+It prints an address such as `http://192.168.1.20:8000`. Open it on the tablet. The browser warns about the certificate
+because the computer made it itself. Accept it: browsers only allow the camera and microphone on a secure page.
+
+`./start.sh stop` stops it. To keep it running on a Linux server, see [deploy/treelights.service](deploy/treelights.service).
+
+## Connect the controller
+
+| How | What to do |
+|---|---|
+| Wi-Fi | On the page: Setup, then "Wi-Fi for the light box". Or set `TREE_LIGHTS=wled-abc123.local` |
+| Direct network cable (Mac) | Plug it in. The program gives the controller an address. Set `TREE_CABLE` if the adapter is not `en9` |
+
+| Setting (environment) | Default | Meaning |
+|---|---|---|
+| `TREE_LIGHTS` | | Controller address or name, or `cable` to never use Wi-Fi |
+| `TREE_CABLE` | `en9` on a Mac | Network adapter with the direct cable |
+| `TREE_PORT` | `8000` | Port for phones and tablets |
+| `TREE_LOCAL_PORT` | `18791` | Port for this computer only |
+
+## Map your own tree
+
+`data/tree.json` is the map of our tree, so everything runs before you have scanned yours. For your own: Setup, then
+Recalibrate. Hold still when it asks, take a small step sideways, and repeat for 12 or more views. A new map replaces
+the old one only if it is clearly good.
+
+The number of lights is fixed at 600 (`N` in `treelights/lights.py` and `treelights/programs.py`).
+
+## Power
+
+**Check this before you raise the brightness.** The program keeps its estimate under 1450 mA (`BUDGET_MA` in
+`treelights/app.py`), and WLED should have its own limit just above that. Raise both only if the power supply, the plug
+and the wires are all rated for it. A plug that gets warm is a reason to stop.
+
+## How it works
+
+| File | Job |
+|---|---|
+| `treelights/programs.py` | All the shows, and the beat detection |
+| `treelights/app.py` | Runs the show 40 times a second, limits power, serves the page |
+| `treelights/person.py` | Finds a person in the picture (Apple Vision on a Mac, MediaPipe on Linux) |
+| `treelights/lights.py`, `dhcp.py` | Talks to the controller (DDP) |
+| `treelights/scan.py`, `solve.py`, `treemap.py` | Scan, 3D reconstruction, clean-up |
+| `web/` | The page, in plain JavaScript |
+| `tools/` | Preview sheet, README GIFs, solver simulation |
+
+During a scan every light blinks its own number as red and blue, in a code that rejects misread numbers. The positions
+seen from each view are then solved together, the way photos become a 3D model.
+
+## Add a program
+
+Write a function in `treelights/programs.py` that returns 600 colours, and list it in `PROGRAMS`:
+
+```python
+def rainbow(c):
+    return hsv(c.z - c.t * 0.2)  # c.z is height 0..1, c.t is seconds
+```
+
+Then look at it and run the tests:
+
+```bash
+.venv/bin/python tools/contact_sheet.py 3D
+```
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+## Privacy
+
+The page answers only on your home network and has no password, so anyone on that network can use it. Pictures and sound
+are used at once and not saved. During a scan, only the light positions are written to disk.
+
+## Licence
+
+[MIT](LICENSE)

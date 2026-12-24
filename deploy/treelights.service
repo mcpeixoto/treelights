@@ -1,0 +1,15 @@
+# Runs the tree app all the time on a Linux server, as your own user.
+# cp deploy/treelights.service ~/.config/systemd/user/ && systemctl --user enable --now treelights
+[Unit]
+Description=Tree lights
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/LuzesNatal
+ExecStart=%h/LuzesNatal/.venv/bin/python -u -m treelights
+Restart=always
+RestartSec=5
+MemoryMax=1500M
+
+[Install]
+WantedBy=default.target

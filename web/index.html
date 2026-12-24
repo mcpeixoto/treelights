@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#0c1310" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Our tree</title>
+    <link rel="icon" href="icon.svg" />
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <main>
+      <section id="stage" aria-label="Live 3D view of the tree">
+        <canvas id="tree"></canvas>
+        <header>
+          <h1 id="now">Our tree</h1>
+          <p id="state" role="status">Connecting...</p>
+        </header>
+        <div id="need" hidden>
+          <p id="needtext"></p>
+          <button id="start" type="button">Start</button>
+        </div>
+        <div id="cam" hidden>
+          <video id="video" autoplay muted playsinline></video>
+          <p id="seen" role="status"></p>
+          <div class="row">
+            <button id="flip" type="button">Switch camera</button
+            ><button id="mirror" type="button" aria-pressed="true">Mirror</button>
+          </div>
+        </div>
+        <div id="view">
+          <button id="spin" type="button" aria-pressed="true">Rotate view</button
+          ><button id="front" type="button">Face words this way</button>
+        </div>
+      </section>
+      <section id="panel">
+        <nav id="tabs" role="tablist" aria-label="Program groups"></nav>
+        <div id="list"></div>
+        <div id="extra">
+          <label id="textrow" hidden
+            >Text<input id="text" type="text" maxlength="60" autocomplete="off" enterkeyhint="done" /></label
+          ><label id="colorrow" hidden>Colour<input id="color" type="color" /></label>
+        </div>
+        <div id="controls">
+          <label>Brightness<input id="bri" type="range" min="0.1" max="1" step="0.05" /></label>
+          <label>Speed<input id="speed" type="range" min="0.2" max="2.5" step="0.1" /></label>
+          <div class="row">
+            <button id="power" type="button" aria-pressed="true">Lights on</button
+            ><button id="auto" type="button" aria-pressed="false">Shuffle</button
+            ><button id="more" type="button">Setup</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <div id="scanbox" hidden role="dialog" aria-modal="true" aria-label="Recalibrate">
+      <video id="scanvideo" autoplay muted playsinline></video>
+      <p id="note" role="status"></p>
+      <div class="row">
+        <button id="scanstart" type="button">Start scan</button
+        ><button id="scandone" type="button" hidden>I am done scanning</button
+        ><button id="scanclose" type="button">Close</button>
+      </div>
+    </div>
+    <div id="setup" hidden role="dialog" aria-modal="true" aria-label="Setup">
+      <div class="sheet">
+        <h2>Setup</h2>
+        <h3>3D map</h3>
+        <p>Do this again if somebody moves the lights. It takes about five minutes.</p>
+        <button id="scan" type="button">Recalibrate</button>
+        <h3>Wi-Fi for the light box</h3>
+        <p id="link"></p>
+        <form id="wifi" autocomplete="off">
+          <label
+            >Network name<input
+              id="ssid"
+              type="text"
+              maxlength="32"
+              autocapitalize="none"
+              autocorrect="off"
+              required /></label
+          ><label>Password<input id="psk" type="password" maxlength="63" autocomplete="off" /></label
+          ><button type="submit">Save on the light box</button>
+          <p id="wifinote" role="status"></p>
+        </form>
+        <button id="setupclose" type="button">Close</button>
+      </div>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>
