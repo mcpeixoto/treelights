@@ -1,9 +1,9 @@
 import datetime
-import http.client, json, pathlib, sys, threading
+import http.client, json, os, pathlib, subprocess, sys, threading
 import numpy as np, pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
-from treelights import app, lights, scan, stats, treemap
+from treelights import app, lights, scan, size, stats, treemap
 from treelights.programs import BANDS, N, PROGRAMS, Sound, load, make
 
 
@@ -425,3 +425,47 @@ def test_stats_page(web, eng):
     code, body = call(web, "GET", "/stats")
     d = json.loads(body)
     assert code == 200 and d["ma"] == 3400 and d["temperature"] is None and "sent" in d and "online" in d
+
+
+def test_light_count_comes_from_the_map_or_the_setting():
+    assert size.count({}) == len(size.read_map()["pos"])
+    assert size.count({"TREE_COUNT": "250"}) == 250
+    for bad in ("5", "5000"):
+        with pytest.raises(SystemExit):
+            size.count({"TREE_COUNT": bad})
+    assert len(size.fitting_map(250)["pos"]) == 250
+
+
+@pytest.mark.parametrize("n", [100, 1976])
+def test_every_program_works_with_other_light_counts(n):
+    code = f"""
+import numpy as np
+from treelights.programs import PROGRAMS, load, make
+from treelights.scan import CODE
+from tools.contact_sheet import person
+assert len(set(map(tuple, CODE))) == {n}
+c = load()
+for k, v in PROGRAMS.items():
+    f = make(k)
+    c.person = person() if "camera" in v[3] else None
+    for i in range(3):
+        c.t, c.dt = i / 5, 0.2
+        o = f(c)
+        assert o.shape == ({n}, 3) and np.isfinite(o).all(), k
+"""
+    root = pathlib.Path(__file__).parent.parent
+    env = {**os.environ, "TREE_COUNT": str(n), "PYTHONPATH": str(root)}
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_own_scan_replaces_the_example_and_its_presents(monkeypatch, tmp_path):
+    own = tmp_path / "my_tree.json"
+    monkeypatch.setattr(size, "OWN", own)
+    monkeypatch.setattr(treemap, "OWN", own)
+    example = size.read_map()
+    assert app.scenery()["gifts"]
+    own.write_text(json.dumps({"map": size.cone(300)}))
+    assert len(size.read_map()["pos"]) == 300 != len(example["pos"])
+    if not (app.HERE / "data/my_scene.json").exists():
+        assert app.scenery()["gifts"] == []

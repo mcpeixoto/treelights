@@ -1,4 +1,4 @@
-"""Check the 3D solver on a simulated tree with camera noise and wrong readings."""
+"""Check the 3D solver on a simulated tree with camera noise and wrong readings. Usage: python tools/simulate_scan.py [lights]"""
 
 import pathlib, sys, time
 import numpy as np
@@ -6,14 +6,16 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 from treelights.solve import solve
 
+N = int(sys.argv[1]) if len(sys.argv) > 1 else 600
+M = N * 5 // 6  # the rest hang beside the tree
 g = np.random.default_rng(0)
-h = np.sort(g.random(500)) * 1.8
-a = np.arange(500) * 0.35
-rr = (1.9 - h) * 0.35 * (0.75 + 0.3 * g.random(500))
+h = np.sort(g.random(M)) * 1.8
+a = np.arange(M) * 0.35
+rr = (1.9 - h) * 0.35 * (0.75 + 0.3 * g.random(M))
 X = np.vstack(
     [
         np.c_[rr * np.cos(a), rr * np.sin(a), h],
-        np.c_[0.8 + g.random(100), 0.3 + g.random(100) * 0.5, g.random(100) * 1.6],
+        np.c_[0.8 + g.random(N - M), 0.3 + g.random(N - M) * 0.5, g.random(N - M) * 1.6],
     ]
 )
 
@@ -32,10 +34,10 @@ def test(arc, n, noise, wrong):
         uv = (
             1000 * Y[:, :2] / Y[:, 2:] * (1 + 0.05 * ((Y[:, :2] / Y[:, 2:]) ** 2).sum(1, keepdims=True))
             + [640, 360]
-            + g.normal(0, noise, (600, 2))
+            + g.normal(0, noise, (N, 2))
         )
-        vis = ((X[:, :2] @ (c[:2] / np.linalg.norm(c[:2]))) > -0.05) | (np.arange(600) >= 500)
-        vis &= g.random(600) < 0.5
+        vis = ((X[:, :2] @ (c[:2] / np.linalg.norm(c[:2]))) > -0.05) | (np.arange(N) >= M)
+        vis &= g.random(N) < 0.5
         vis &= (uv > [0, 0]).all(1) & (uv < [1280, 720]).all(1)
         p = {int(i): uv[i].tolist() for i in np.nonzero(vis)[0]}
         for i in g.choice(list(p), int(wrong * len(p)), False):

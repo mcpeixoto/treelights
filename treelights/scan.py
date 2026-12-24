@@ -3,7 +3,8 @@ Codes are Hamming(15,11): a misread code is rejected instead of being taken for 
 
 import json, os, pathlib, sys, time, urllib.request
 import cv2, numpy as np
-from .lights import N, frame, info, photo, state
+from .lights import frame, info, photo, state
+from .size import N
 
 VIEWS = pathlib.Path(__file__).parent.parent / "data/views.json"
 LOCAL = f"http://localhost:{os.environ.get('TREE_LOCAL_PORT', '18791')}"
@@ -25,6 +26,7 @@ def hamming():
 CODE = hamming()
 LOOK = {tuple(c): i for i, c in enumerate(CODE)}
 BITS = CODE.shape[1]
+NEED = min(45, max(25, N // 6))  # lights a view must show to be useful
 
 
 def note(text, reset=False):
@@ -51,7 +53,7 @@ def blobs(im):
     g = cv2.GaussianBlur(np.maximum(im[:, :, 0], im[:, :, 2]).astype(np.float32), (0, 0), 1.0)
     hp = g - cv2.GaussianBlur(g, (0, 0), 9)
     ys, xs = np.nonzero((hp >= cv2.dilate(hp, np.ones((7, 7))) - 1e-3) & (hp > 14))
-    o = np.argsort(-hp[ys, xs])[:900]
+    o = np.argsort(-hp[ys, xs])[: max(900, N * 3 // 2)]
     pts = []
     for x, y in zip(xs[o], ys[o]):
         a, b = max(0, x - 3), max(0, y - 3)
@@ -143,7 +145,7 @@ if __name__ == "__main__":
         v, sway = decode(ims)
         size = [ims[0].shape[1], ims[0].shape[0]]
         print(f"{time.time() - t0:.0f}s view: {len(v)} lights, sway {sway:.0f}px, {size}", flush=True)
-        if len(v) >= 45:
+        if len(v) >= NEED:
             views.append({"size": size, "pts": v})
             VIEWS.write_text(json.dumps(views))
             fails = 0
@@ -161,6 +163,6 @@ if __name__ == "__main__":
         note(msg)
         for _ in range(4):
             time.sleep(0.8)
-            frame(np.tile(np.uint8([0, 60, 0] if len(v) >= 45 else [70, 25, 0]), (N, 1)))
+            frame(np.tile(np.uint8([0, 60, 0] if len(v) >= NEED else [70, 25, 0]), (N, 1)))
     note("Scan finished. Calculating the 3D map...")
     print("views", len(views))

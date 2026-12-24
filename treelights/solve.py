@@ -1,4 +1,4 @@
-"""Turn data/views.json (light positions seen from many angles) into 3D positions, data/tree.json."""
+"""Turn data/views.json (light positions seen from many angles) into 3D positions, data/my_tree.json."""
 
 import itertools, json, pathlib
 import cv2, numpy as np
@@ -174,7 +174,7 @@ def upright(r):
     y /= np.linalg.norm(y)
     M = np.array([np.cross(y, up), y, up])
     P = {i: M @ p for i, p in r["pts"].items()}
-    T = np.array([p for i, p in P.items() if i < 500])
+    T = np.array(list(P.values()))
     med = np.median(T, 0)
     T = T[np.linalg.norm(T - med, axis=1) < 3.5 * np.median(np.linalg.norm(T - med, axis=1))]
     lo, hi = np.percentile(T[:, 2], [1, 99])
@@ -185,7 +185,7 @@ def upright(r):
 if __name__ == "__main__":
     r = solve(json.loads((DATA / "views.json").read_text()))
     P = upright(r)
-    (DATA / "tree.json").write_text(json.dumps({"leds": P, "seen": r["seen"]}))
+    (DATA / "my_tree.json").write_text(json.dumps({"leds": P, "seen": r["seen"]}))
     print(
         f"cameras {len(r['cams'])}, lights in 3D {len(P)}, seen from 3+ angles {sum(v > 2 for v in r['seen'].values())}, typical error {r['err']:.2f}px, focal {r['f']:.0f}, k1 {r['k1']:.3f}"
     )

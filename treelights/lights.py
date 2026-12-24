@@ -3,7 +3,6 @@
 import json, os, pathlib, socket, struct, subprocess, sys, time, urllib.error, urllib.request
 import cv2, numpy as np
 
-N = 600
 ROOT = pathlib.Path(__file__).parent.parent
 CABLE = "169.254.73.66"  # address handed out by dhcp.py on the direct cable
 IFACE = os.environ.get("TREE_CABLE", "en9" if sys.platform == "darwin" else "")
