@@ -49,6 +49,7 @@ class Sound:
         self.fresh = False
         self.clock = 0.0
         self.heard = -9.0
+        self.loud = -9.0
         self.avg = 0.0
         self.last = -9.0
         self.beat = 0.0
@@ -66,6 +67,8 @@ class Sound:
             self.lo = np.minimum(self.lo + 0.012 * dt, a)
             self.hi = np.maximum(self.hi - 0.03 * dt, a)
             low = a[:3].mean()
+            if float((a - self.lo).max()) > 0.05:
+                self.loud = self.clock
             if low > self.avg + 0.035 and self.clock - self.last > 0.24 and self.active:
                 self.beat = 1.0
                 self.count += 1
@@ -82,7 +85,8 @@ class Sound:
 
     @property
     def active(self):
-        return self.clock - self.heard < 1 and float((self.raw - self.lo).max()) > 0.05
+        """True while there is something to hear, bridging the quiet between two beats."""
+        return self.clock - self.loud < 1.5
 
     @property
     def bass(self):

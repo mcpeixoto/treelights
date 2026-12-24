@@ -213,3 +213,13 @@ def test_web_refuses_strangers_and_nonsense(web):
     )
     for b in ('{"ssid":"x"}', '{"ssid":"","password":"12345678"}', '{"ssid":"x","password":"short"}'):
         assert call(web, "POST", "/wifi", b, Origin=o)[0] == 400
+
+
+def test_hearing_does_not_flicker_between_beats():
+    s = Sound()
+    seen = []
+    for n in range(400):
+        s.feed(np.r_[np.full(3, 0.7 if n % 20 < 3 else 0.0), np.zeros(BANDS - 3)])
+        s.step(1 / 40)
+        seen.append(s.active)
+    assert all(seen[20:])
