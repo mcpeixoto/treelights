@@ -1,0 +1,215 @@
+import http.client, json, pathlib, sys, threading
+import numpy as np, pytest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
+from treelights import app, lights, scan, treemap
+from treelights.programs import BANDS, N, PROGRAMS, Sound, load, make
+
+
+@pytest.fixture(scope="module")
+def eng(tmp_path_factory):
+    app.SAVE = tmp_path_factory.mktemp("s") / "a.json"
+    app.E = app.Engine()
+    return app.E
+
+
+@pytest.fixture(scope="module")
+def web(eng):
+    s = app.Quiet(("127.0.0.1", 0), app.H)
+    app.H.hosts = (f"127.0.0.1:{s.server_port}",)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    yield s.server_port
+    s.shutdown()
+
+
+def call(port, method, path, body=None, **h):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request(method, path, body, h)
+    r = c.getresponse()
+    return r.status, r.read()
+
+
+def fake_person():
+    m = np.zeros((96, 64))
+    m[5:, 20:44] = 1
+    J = {
+        "nose": (0.5, 0.9),
+        "neck": (0.5, 0.8),
+        "root": (0.5, 0.45),
+        "left_shoulder": (0.35, 0.75),
+        "left_elbow": (0.2, 0.85),
+        "left_wrist": (0.1, 0.78),
+        "right_wrist": (0.9, 0.97),
+    }
+    return {"mask": m, "rgb": np.full((96, 64, 3), 0.5), "joints": J}
+
+
+def kick(t, bpm=120, floor=0.3):
+    a = np.full(BANDS, floor + 0.1)
+    a[:3] += 0.35 * np.exp(-((t * bpm / 60) % 1) * 5)
+    a[4:] += 0.05 * np.sin(t * 9)
+    return a
+
+
+@pytest.mark.parametrize("bpm", [90, 120, 150])
+@pytest.mark.parametrize("floor", [0.1, 0.35, 0.5])
+def test_beats_are_counted(bpm, floor):
+    s = Sound()
+    for n in range(40 * 5):
+        s.feed(kick(n / 40, bpm, floor))
+        s.step(1 / 40)
+    a = s.count
+    for n in range(200, 40 * 25):
+        s.feed(kick(n / 40, bpm, floor))
+        s.step(1 / 40)
+    assert abs((s.count - a) - bpm / 3) <= 2
+
+
+def test_silence_and_steady_noise_make_no_beats():
+    g = np.random.default_rng(0)
+    s = Sound()
+    for _ in range(1200):
+        s.feed(0.3 + g.normal(0, 0.008, BANDS))
+        s.step(1 / 40)
+    assert s.count <= 1
+    for _ in range(80):
+        s.step(1 / 40)
+    assert not s.active and s.bass < 0.05
+
+
+def test_echo_shows_older_moves():
+    c = load()
+    f = make("echo")
+    for n in range(60):
+        c.t = n / 30
+        p = fake_person()
+        p["mask"] = np.roll(p["mask"], n // 2 - 15, 1)
+        c.person = p
+        o = f(c)
+    assert len(np.unique(np.round(o, 2), axis=0)) >= 4
+
+
+def test_shuffle_stays_in_kind():
+    assert (
+        set(app.pool("party")) == {k for k, v in PROGRAMS.items() if v[3] == "mic"}
+        and "party" not in app.pool("vortex")
+        and "dance" in app.pool("mirror")
+        and "letters" not in app.pool("vortex")
+    )
+
+
+def test_wifi_goes_to_the_controller_and_password_is_not_stored(monkeypatch, tmp_path):
+    sent = []
+    monkeypatch.setattr(lights, "_link", ("1.2.3.4", ""))
+    monkeypatch.setattr(lights, "SAVED", tmp_path / "c.json")
+    monkeypatch.setattr(
+        lights,
+        "_curl",
+        lambda l, p, b=None: (sent.append((p, b)) or {"success": True}) if b else {"id": {"mdns": "wled-test"}},
+    )
+    lights.set_wifi("Home", "secret-pass")
+    assert (
+        sent == [("/json/cfg", {"nw": {"ins": [{"ssid": "Home", "psk": "secret-pass"}]}})]
+        and (tmp_path / "c.json").read_text() == '{"host": "wled-test.local"}'
+    )
+
+
+def test_rebranded_controllers_are_found(monkeypatch):
+    monkeypatch.setenv("TREE_LIGHTS", "10.0.0.9")
+    monkeypatch.setattr(lights, "_link", None)
+    monkeypatch.setattr(lights, "_curl", lambda *a: {"brand": "GLEDOPTO", "ver": "0.15.4", "leds": {}, "uptime": 5})
+    assert lights.info() and lights.link_kind() == "wifi"
+
+
+def test_cable_only(monkeypatch, tmp_path):
+    f = tmp_path / "c.json"
+    f.write_text('{"host": "x.local"}')
+    monkeypatch.setattr(lights, "SAVED", f)
+    monkeypatch.setattr(lights, "IFACE", "")
+    monkeypatch.setenv("TREE_LIGHTS", "cable")
+    assert lights.links() == []
+    monkeypatch.delenv("TREE_LIGHTS")
+    assert lights.links() == [("x.local", "")]
+
+
+@pytest.mark.parametrize("k", PROGRAMS)
+def test_program_is_finite_and_visible(k):
+    c = load()
+    f = make(k)
+    lit = 0
+    c.person = fake_person() if "camera" in PROGRAMS[k][3] else None
+    for n in range(240):
+        c.dt = 1 / 30
+        c.t = n / 30
+        c.sound.feed(kick(n / 30))
+        c.sound.step(1 / 30)
+        o = np.asarray(f(c))
+        assert o.shape == (N, 3) and np.isfinite(o).all()
+        lit = max(lit, o.max())
+    assert lit > 0.2
+
+
+@pytest.mark.parametrize("k", ["solid", "candy", "fire", "vortex"])
+def test_power_budget_is_never_exceeded(eng, k):
+    eng.update({"program": k, "bri": 1.0, "color": "#ffffff", "on": True})
+    eng.fade = 1
+    for _ in range(60):
+        out = eng.frame(1 / 30)
+        assert app.IDLE_MA + out.sum() / 255 * 18.4 * app.WLED_BRI / 255 <= 1500
+
+
+def test_off_is_dark(eng):
+    eng.update({"on": False})
+    assert eng.frame(0.03).max() == 0
+    eng.update({"on": True})
+
+
+def test_empty_and_odd_text(eng):
+    for s in ("", "   ", "é ñ ! 2027", "x" * 60):
+        for k in ("letters", "marquee"):
+            eng.update({"text": s, "program": k})
+            [eng.frame(0.1) for _ in range(30)]
+
+
+def test_map_quality():
+    q = treemap.quality(load_map())
+    assert q["measured"] >= 250 and q["neighbour95"] < 0.2
+
+
+def load_map():
+    return json.loads(treemap.FILE.read_text())["map"]
+
+
+def test_scan_codes_detect_errors():
+    C = scan.CODE
+    D = (C[:, None] != C[None]).sum(2)
+    np.fill_diagonal(D, 99)
+    assert D.min() >= 3
+
+
+def test_web(web):
+    o = f"http://127.0.0.1:{web}"
+    for p in ("/", "/app.js", "/app.css", "/map", "/status"):
+        assert call(web, "GET", p)[0] == 200
+    assert len(call(web, "GET", "/colors")[1]) == 1800 and call(web, "GET", "/../app.py")[0] == 404
+    assert (
+        call(web, "POST", "/set", '{"program":"fire"}', Origin=o)[0] == 200
+        and json.loads(call(web, "GET", "/status")[1])["program"] == "fire"
+    )
+
+
+def test_web_refuses_strangers_and_nonsense(web):
+    o = f"http://127.0.0.1:{web}"
+    assert (
+        call(web, "POST", "/set", '{"on":false}', Origin="https://evil.test")[0] == 403
+        and call(web, "POST", "/set", '{"on":false}')[0] == 403
+    )
+    assert call(web, "GET", "/status", Host="evil.test")[0] == 404
+    for b in ('{"bri":9}', '{"program":"nope"}', '{"color":"red"}', '{"x":1}', "nope", '{"speed":"fast"}'):
+        assert call(web, "POST", "/set", b, Origin=o)[0] == 400, b
+    assert (
+        call(web, "POST", "/audio", json.dumps([0.5] * BANDS), Origin=o)[0] == 200
+        and call(web, "POST", "/audio", "[1,2]", Origin=o)[0] == 400
+    )
+    for b in ('{"ssid":"x"}', '{"ssid":"","password":"12345678"}', '{"ssid":"x","password":"short"}'):
+        assert call(web, "POST", "/wifi", b, Origin=o)[0] == 400

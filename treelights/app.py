@@ -1,0 +1,509 @@
+"""The tree app. Tablet: http://<this computer's address>:8000   This computer: http://localhost:18791
+Draws the programs, sends them to the lights, serves the page, and tracks people from the tablet camera."""
+
+import http.server, json, os, pathlib, random, signal, socket, ssl, subprocess, sys, threading, time
+import numpy as np
+from . import lights, treemap
+from .programs import BANDS, N, PROGRAMS, load, make
+
+HERE = pathlib.Path(__file__).parent.parent
+PORT = int(os.environ.get("TREE_PORT", 8000))
+LOCAL = int(os.environ.get("TREE_LOCAL_PORT", 18791))
+NAME = (
+    subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True).stdout.strip()
+    if sys.platform == "darwin"
+    else socket.gethostname()
+).lower() + ".local"
+
+
+def lan():
+    """This computer's address on the home network, or ''."""
+    if sys.platform == "darwin":
+        for i in ("en0", "en1"):
+            a = subprocess.run(["/usr/sbin/ipconfig", "getifaddr", i], capture_output=True, text=True).stdout.strip()
+            if a:
+                return a
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as q:
+        try:
+            q.connect(("192.0.2.1", 9))
+            return q.getsockname()[0]  # nothing is sent, this only asks which address would be used
+        except OSError:
+            return ""
+
+
+SAVE = HERE / "settings.json"
+WLED_BRI = 128
+BUDGET_MA = 1450
+IDLE_MA = 600  # keep the total under the 1500 mA limit set in the controller
+NOTE = {"text": "", "done": False}
+EMPTY = {"jpg": b"", "t": 0.0, "n": 0}
+SRC = {"mac": dict(EMPTY), "phone": dict(EMPTY)}
+
+
+def pool(k):
+    """Shuffle stays with programs that need the same thing: music with music, camera with camera, the rest together."""
+    kind = lambda q: "camera" if "camera" in PROGRAMS[q][3] else "mic" if "mic" in PROGRAMS[q][3] else "show"
+    return [q for q, v in PROGRAMS.items() if kind(q) == kind(k) and "text" not in v[3] and q != "solid"]
+
+
+class Engine:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.cfg = {
+            "program": "vortex",
+            "on": True,
+            "auto": False,
+            "every": 25,
+            "bri": 0.8,
+            "speed": 1.0,
+            "color": "#ff2a1a",
+            "text": "HELLO",
+            "front": 0.0,
+            "mirror": True,
+        }
+        try:
+            self.cfg.update({k: v for k, v in json.loads(SAVE.read_text()).items() if k in self.cfg})
+        except (OSError, ValueError):
+            pass
+        self.scene = load()
+        self.out = np.zeros((N, 3), np.uint8)
+        self.gain = 1.0
+        self.paused = False
+        self.online = False
+        self.person_t = 0.0
+        self.fps = 0.0
+        self.prev = None
+        self.fade = 1.0
+        self.since = time.time()
+        self.error = ""
+        self.pick(self.cfg["program"] if self.cfg["program"] in PROGRAMS else "vortex")
+        self.apply()
+
+    def pick(self, k):
+        self.prev = getattr(self, "fn", None)
+        self.fn = make(k)
+        self.cfg["program"] = k
+        self.fade = 0.0 if self.prev else 1.0
+        self.since = time.time()
+        self.scene.t = 0.0
+
+    def apply(self):
+        c = self.cfg["color"].lstrip("#")
+        self.scene.color = (np.array([int(c[i : i + 2], 16) for i in (0, 2, 4)]) / 255) ** 2.0
+        self.scene.text = self.cfg["text"].strip() or "TREE"
+        self.scene.set_front(self.cfg["front"])
+
+    def update(self, d):
+        ok = {
+            "program": lambda v: v in PROGRAMS,
+            "on": lambda v: isinstance(v, bool),
+            "auto": lambda v: isinstance(v, bool),
+            "mirror": lambda v: isinstance(v, bool),
+            "bri": lambda v: 0 <= float(v) <= 1,
+            "speed": lambda v: 0.1 <= float(v) <= 3,
+            "every": lambda v: 5 <= float(v) <= 600,
+            "color": lambda v: len(v) == 7 and v[0] == "#" and int(v[1:], 16) >= 0,
+            "text": lambda v: isinstance(v, str) and len(v) <= 60,
+            "front": lambda v: abs(float(v)) < 100,
+        }
+        for k, v in d.items():
+            if k not in ok or not ok[k](v):
+                raise ValueError(k)
+        with self.lock:
+            for k, v in d.items():
+                if k == "program":
+                    self.pick(v) if v != self.cfg["program"] else None
+                else:
+                    self.cfg[k] = v
+            self.apply()
+            SAVE.write_text(json.dumps(self.cfg))
+
+    def frame(self, dt):
+        s, c = self.scene, self.cfg
+        s.sound.step(dt)
+        s.dt = dt * float(c["speed"])
+        s.t += s.dt
+        o = np.nan_to_num(self.fn(s))
+        o = np.broadcast_to(o, (N, 3)) if o.shape != (N, 3) else o
+        if self.fade < 1 and self.prev is not None:
+            self.fade = min(1, self.fade + dt / 0.7)
+            o = np.nan_to_num(self.prev(s)) * (1 - self.fade) + o * self.fade
+        o = np.clip(o, 0, 1) * (1 - 0.7 * s.off[:, None])
+        lin = o**1.8 * float(c["bri"]) ** 1.5 * bool(c["on"])
+        ma = lin.sum() * 18.4 * WLED_BRI / 255
+        want = min(1.0, (BUDGET_MA - IDLE_MA) / max(ma, 1e-6))
+        self.gain = want if want < self.gain else min(want, self.gain + dt * 0.5)
+        return (lin * self.gain * 255 + 0.5).astype(np.uint8)
+
+    def run(self):
+        last = time.time()
+        n, t0 = 0, last
+        while True:
+            now = time.time()
+            dt = min(0.1, now - last)
+            last = now
+            if not self.paused:
+                with self.lock:
+                    if self.cfg["auto"] and now - self.since > float(self.cfg["every"]):
+                        self.pick(random.choice([k for k in pool(self.cfg["program"]) if k != self.cfg["program"]]))
+                    if now - self.person_t > 1.2:
+                        self.scene.person = None
+                    try:
+                        self.out = self.frame(dt)
+                    except Exception as e:
+                        self.error = f"{self.cfg['program']}: {e!r}"
+                        print(self.error, flush=True)
+                        self.pick("classic")
+                lights.frame(self.out)
+            n += 1
+            if now - t0 > 2:
+                self.fps = n / (now - t0)
+                n, t0 = 0, now
+            time.sleep(max(0.002, 1 / 40 - (time.time() - now)))
+
+    def watch(self):
+        """Notice when the controller restarts or the cable comes back, and set it up again."""
+        up = 1e9
+        while True:
+            i = lights.info()
+            if i and not self.paused and (not self.online or i["uptime"] < up):
+                try:
+                    lights.state(on=True, bri=WLED_BRI, transition=0)
+                    print("lights connected", flush=True)
+                except RuntimeError:
+                    i = None
+            self.online = bool(i)
+            up = i["uptime"] if i else up
+            time.sleep(3)
+
+    def see(self):
+        try:
+            from .person import Tracker
+
+            track, last = Tracker(), 0.0
+        except Exception as e:
+            self.error = f"person tracking is not available: {e}"
+            print(self.error, flush=True)
+            return
+        while True:
+            d = max(SRC.values(), key=lambda q: q["t"])
+            if (
+                "camera" in PROGRAMS[self.cfg["program"]][3]
+                and d["jpg"]
+                and d["t"] != last
+                and time.time() - d["t"] < 2
+            ):
+                last = d["t"]
+                try:
+                    p = track(d["jpg"], bool(self.cfg["mirror"]))
+                except Exception as e:
+                    p = None
+                    self.error = f"camera: {e!r}"
+                    print(self.error, flush=True)
+                if p:
+                    self.scene.person = p
+                    self.person_t = time.time()
+            else:
+                time.sleep(0.01)
+
+
+class Scan:
+    """New 3D calibration, guided on the tablet. The old map stays unless the new one is clearly good."""
+
+    busy = False
+
+    def run(self):
+        f = treemap.FILE
+        old = f.read_text()
+        good = False
+        E.paused = True
+        try:
+            (HERE / "data/views.json").unlink(missing_ok=True)
+            subprocess.run([sys.executable, "-m", "treelights.scan", "900"], cwd=HERE, timeout=960)
+            NOTE["text"] = "Calculating the 3D map. This takes a minute..."
+            subprocess.run([sys.executable, "-m", "treelights.solve"], cwd=HERE, timeout=240, check=True)
+            d = json.loads(f.read_text())
+            d["map"] = treemap.build(d["leds"])
+            q = treemap.quality(d["map"])
+            print(q, flush=True)
+            good = q["measured"] >= 250 and q["neighbour95"] < 0.2
+            if good:
+                f.write_text(json.dumps(d))
+        except Exception as e:
+            print("scan failed", repr(e), flush=True)
+        if not good:
+            f.write_text(old)
+            NOTE["text"] = (
+                "That scan was not good enough, so I kept the old map. Try again with 12 or more steady views."
+            )
+        else:
+            with E.lock:
+                E.scene = load()
+                E.apply()
+                E.pick(E.cfg["program"])
+            NOTE["text"] = f"3D map ready: {q['measured']} lights measured."
+            for g in (110, 0) * 3:
+                [(lights.frame(np.tile(np.uint8([0, g, 0]), (N, 1))), time.sleep(0.1)) for _ in range(5)]
+        E.paused = False
+        E.online = False
+        Scan.busy = False
+
+
+def status():
+    p = E.scene.person
+    return {
+        **E.cfg,
+        "online": bool(E.online),
+        "link": lights.link_kind(),
+        "hearing": bool(E.scene.sound.active),
+        "fps": round(E.fps),
+        "person": p is not None,
+        "scanning": Scan.busy,
+        "note": NOTE["text"],
+        "limited": bool(E.gain < 0.97),
+        "error": E.error,
+    }
+
+
+STATIC = {
+    "": ("web/index.html", "text/html; charset=utf-8"),
+    "app.js": ("web/app.js", "text/javascript; charset=utf-8"),
+    "icon.svg": ("web/icon.svg", "image/svg+xml"),
+    "app.css": ("web/app.css", "text/css; charset=utf-8"),
+}
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+    wbufsize = 65536
+    src = "mac"
+    hosts = (f"localhost:{LOCAL}", f"127.0.0.1:{LOCAL}")
+    scheme = "http"
+
+    def out(self, body=b"", code=200, kind="text/plain", extra=()):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+            kind = "application/json"
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header(
+            "Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; media-src 'self' blob:"
+        )
+        for k, x in extra:
+            self.send_header(k, x)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def name(self):
+        return self.path[1:].split("?")[0] if self.headers.get("Host") in self.hosts else None
+
+    def do_GET(self):
+        n = self.name()
+        if n in STATIC:
+            return self.out((HERE / STATIC[n][0]).read_bytes(), kind=STATIC[n][1])
+        if n == "time":
+            return self.out(repr(time.time()).encode())
+        if n == "status":
+            return self.out(status())
+        if n == "colors":
+            return self.out(E.out.tobytes(), kind="application/octet-stream")
+        if n == "map":
+            return self.out(
+                {
+                    "pos": E.scene.P.round(4).tolist(),
+                    "off": np.nonzero(E.scene.off)[0].tolist(),
+                    "programs": [
+                        {"id": k, "name": v[0], "group": v[1], "about": v[2], "needs": v[3].split()}
+                        for k, v in PROGRAMS.items()
+                    ],
+                }
+            )
+        if self.src == "mac" and n == "done":
+            return self.out(b"1" if NOTE["done"] else b"0")
+        if self.src == "mac" and n == "latest.jpg":
+            k = "phone" if time.time() - SRC["phone"]["t"] < 3 else "mac"
+            d = SRC[k]
+            if d["jpg"]:
+                return self.out(
+                    d["jpg"], kind="image/jpeg", extra=[("X-T", str(d["t"])), ("X-N", str(d["n"])), ("X-Source", k)]
+                )
+        self.out(code=404)
+
+    def do_POST(self):
+        n = self.name()
+        size = int(self.headers.get("Content-Length") or 0)
+        note = self.src == "mac" and n == "note" and self.headers.get("X-Local") == "1"
+        if (
+            n is None
+            or size > 4_000_000
+            or not (note or self.headers.get("Origin") in [f"{self.scheme}://{h}" for h in self.hosts])
+        ):
+            self.close_connection = True
+            return self.out(code=403)
+        body = self.rfile.read(size)
+        try:
+            if note:
+                NOTE.update(text=body.decode(), done=False if self.headers.get("X-Reset") else NOTE["done"])
+                return self.out()
+            if n == "frame":
+                SRC[self.src] = {"jpg": body, "t": float(self.headers["X-T"]), "n": SRC[self.src]["n"] + 1}
+                return self.out({"note": NOTE["text"], "person": E.scene.person is not None, "scanning": Scan.busy})
+            if n == "set":
+                E.update(json.loads(body))
+                return self.out(status())
+            if n == "audio":
+                a = np.array(json.loads(body), float)
+                assert a.shape == (BANDS,)
+                E.scene.sound.feed(np.clip(np.nan_to_num(a), 0, 1))
+                return self.out()
+            if n == "scan":
+                if not Scan.busy:
+                    Scan.busy = True
+                    NOTE.update(text="Starting...", done=False)
+                    threading.Thread(target=Scan().run, daemon=True).start()
+                return self.out(status())
+            if n == "done":
+                NOTE["done"] = True
+                return self.out()
+            if n == "wifi":
+                d = json.loads(body)
+                assert (
+                    isinstance(d["ssid"], str)
+                    and isinstance(d["password"], str)
+                    and 1 <= len(d["ssid"].encode()) <= 32
+                    and (d["password"] == "" or 8 <= len(d["password"]) <= 63)
+                )
+                try:
+                    lights.set_wifi(d["ssid"], d["password"])
+                except RuntimeError as e:
+                    return self.out(str(e).encode(), 503)
+                return self.out()
+        except (ValueError, TypeError, KeyError, AssertionError, AttributeError):
+            return self.out(code=400)
+        self.out(code=404)
+
+    def log_message(self, *a):
+        pass
+
+
+class Phone(H):
+    src = "phone"
+    hosts = ()
+    scheme = "https"
+
+
+class Quiet(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+    def handle_error(self, *a):
+        e = sys.exc_info()[1]
+        if not isinstance(e, (OSError, ssl.SSLError)):
+            print("request error", repr(e), flush=True)
+
+
+class TLS(Quiet):
+    def finish_request(self, sock, addr):
+        sock.settimeout(15)
+        if sock.recv(1, socket.MSG_PEEK) != b"\x16":  # typed without https: send them to it
+            sock.recv(4096)
+            return sock.sendall(
+                f"HTTP/1.1 302 Found\r\nLocation: https://{self.server_address[0]}:{PORT}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode()
+            )
+        with self.ctx.wrap_socket(sock, server_side=True) as s:
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.RequestHandlerClass(s, addr, self)
+
+
+def certificate(ip):
+    d = HERE / ".cert"
+    d.mkdir(mode=0o700, exist_ok=True)
+    have = subprocess.run(
+        ["openssl", "x509", "-in", d / "cert.pem", "-noout", "-text", "-checkend", "86400"],
+        capture_output=True,
+        text=True,
+    )
+    if have.returncode or f"IP Address:{ip}\n" not in have.stdout:
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "90",
+                "-subj",
+                "/CN=Tree lights",
+                "-addext",
+                f"subjectAltName=DNS:{NAME},IP:{ip}",
+                "-keyout",
+                d / "key.pem",
+                "-out",
+                d / "cert.pem",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        (d / "key.pem").chmod(0o600)
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    c.load_cert_chain(d / "cert.pem", d / "key.pem")
+    return c
+
+
+def serve_tablet():
+    """Serve the home network, and follow this computer when it changes network."""
+    here, web = "", None
+    while True:
+        ip = lan()
+        if ip != here:
+            if web:
+                web.shutdown()
+                web.server_close()
+                web = None
+            here = ""
+            if ip:
+                try:
+                    web = TLS((ip, PORT), Phone)
+                    web.ctx = certificate(ip)
+                    Phone.hosts = (f"{ip}:{PORT}", f"{NAME}:{PORT}")
+                    threading.Thread(target=web.serve_forever, daemon=True).start()
+                    here = ip
+                    print(f"tablet: http://{ip}:{PORT}", flush=True)
+                except (OSError, subprocess.CalledProcessError) as e:
+                    print("cannot serve the tablet yet:", e, flush=True)
+                    web and web.server_close()
+                    web = None
+        time.sleep(5)
+
+
+def main():
+    global E
+    try:
+        local = Quiet(("127.0.0.1", LOCAL), H)
+    except OSError:
+        sys.exit("The tree app is already running on this computer.")
+    E = Engine()
+    dhcp = (
+        subprocess.Popen(
+            [sys.executable, "-I", str(HERE / "treelights/dhcp.py"), lights.IFACE], stdout=subprocess.DEVNULL
+        )
+        if sys.platform == "darwin" and lights.IFACE
+        else None
+    )
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+    print(f"this computer: http://localhost:{LOCAL}", flush=True)
+    for f in (E.run, E.watch, E.see, serve_tablet):
+        threading.Thread(target=f, daemon=True).start()
+    try:
+        local.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        dhcp and dhcp.terminate()

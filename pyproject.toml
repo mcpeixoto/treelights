@@ -1,0 +1,30 @@
+[project]
+name = "treelights"
+version = "1.0.0"
+description = "Animate a real Christmas tree in 3D from a tablet or phone"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11,<3.14"
+dependencies = [
+  "numpy",
+  "pillow>=10.1",
+  "scipy",
+  "opencv-python-headless; sys_platform == 'darwin'",
+  "pyobjc-framework-Vision; sys_platform == 'darwin'",
+  "pyobjc-framework-Quartz; sys_platform == 'darwin'",
+  # brings its own OpenCV; this version still ships the body models inside the package
+  "mediapipe==0.10.21; sys_platform != 'darwin' and python_version < '3.13'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["treelights"]
+
+[tool.ruff]
+line-length = 120
