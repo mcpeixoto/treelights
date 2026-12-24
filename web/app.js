@@ -45,6 +45,20 @@ const SWATCH = {
   river: '#e12,#1c3,#15f',
   bassfire: '#fd2,#f60,#700',
   beatworks: '#c3f,#4ff,#fd6',
+  sweep: '#f33 0 48%,#fff 48% 52%,#39f 52%',
+  door: '#012,#fc3,#012,#4af,#012',
+  whirlpool: '#013,#0cf,#fff,#26f,#013',
+  tornado: '#024,#4cf,#a8f',
+  galaxy: '#206,#f7c,#fd8,#60c',
+  atom: '#0cf,#f63,#c4f',
+  donut: '#f36,#fc3,#3d6,#39f',
+  meteors: '#013,#cdf,#013',
+  ripples: '#024,#f93,#39f,#024',
+  spread: '#e52 0 45%,#fff 45% 55%,#2cf 55%',
+  plasma: '#f3a,#fd3,#3e7,#39f,#c4f',
+  pacman: '#fd0 0 22%,#113 22% 40%,#f00 40% 55%,#f7b 55% 70%,#0cf 70% 85%,#f80 85%',
+  sleigh: '#024,#fa3,#e11',
+  train: '#0a4 0 30%,#e11 30% 45%,#fc3 45% 60%,#39f 60% 75%,#0a4 75%',
   solid: '#555,#ddd',
 };
 let hide = new Set(),
@@ -53,8 +67,8 @@ let hide = new Set(),
   colors = new Uint8Array(1800),
   group,
   yaw = 0,
-  pitch = 0.12,
-  spin = true,
+  pitch = 0.17,
+  spin = false,
   peak = 60,
   off = 0,
   facing = 'environment',
@@ -114,16 +128,18 @@ function paint() {
   s.className = bad > 1 || !st.online ? 'bad' : '';
   s.textContent =
     bad > 1
-      ? 'Lost the Mac. Check it is awake and on the same Wi-Fi.'
+      ? 'Lost the tree computer. Check this device is on the home Wi-Fi.'
       : !st.online
-        ? 'The lights are not answering. Check the plug and network cable.'
-        : st.auto
-          ? p.needs.includes('mic')
-            ? 'Shuffling the music programs'
-            : p.needs.includes('camera')
-              ? 'Shuffling the camera programs'
-              : 'Shuffling the light shows'
-          : p.about || '';
+        ? 'The lights are not answering. Check that the light box has power.'
+        : st.routine_on
+          ? `Routine, ${(st.step || 0) + 1} of ${st.routine.length}`
+          : st.auto
+            ? p.needs.includes('mic')
+              ? 'Shuffling the music programs'
+              : p.needs.includes('camera')
+                ? 'Shuffling the camera programs'
+                : 'Shuffling the light shows'
+            : p.about || '';
   for (const b of $('list').children) {
     const on = b.dataset.id === st.program;
     if (b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', on);
@@ -134,6 +150,13 @@ function paint() {
   $('power').textContent = st.on === false ? 'Lights off' : 'Lights on';
   $('power').setAttribute('aria-pressed', st.on !== false);
   $('auto').setAttribute('aria-pressed', !!st.auto);
+  $('plan').setAttribute('aria-pressed', !!st.routine_on);
+  $('planplay').setAttribute('aria-pressed', !!st.routine_on);
+  $('planplay').textContent = st.routine_on ? 'Playing. Tap to stop' : 'Play routine';
+  $('hourson').setAttribute('aria-pressed', !!st.hours_on);
+  $('hourson').textContent = st.hours_on ? 'On: the tree follows these hours' : 'Off: tap to follow these hours';
+  [...$('steps').children].forEach((li, i) => li.classList.toggle('now', !!st.routine_on && i === st.step));
+  $('front').hidden = Math.abs(turn(yaw - (st.front || 0))) < 0.12;
   if (!busyInput()) {
     $('bri').value = st.bri;
     $('speed').value = st.speed;
@@ -188,7 +211,7 @@ function cards() {
   paint();
 }
 function choose(p) {
-  set({ program: p.id, auto: false, on: true });
+  set({ program: p.id, auto: false, routine_on: false, on: true });
   gear(p);
 }
 async function gear(p) {
@@ -259,8 +282,155 @@ $('auto').onclick = () => {
   }
   set(d);
 };
+// ---- routine and hours
+const TIMES = [15, 30, 45, 60, 90, 120, 180, 300, 600],
+  DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  el = (tag, props, ...kids) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...kids);
+    return e;
+  },
+  pick = (options, value, label, change) => {
+    const s = el(
+      'select',
+      { onchange: () => change(s.value) },
+      ...options.map(([v, t]) => new Option(t, v, false, String(v) === String(value))),
+    );
+    s.setAttribute('aria-label', label);
+    return s;
+  },
+  btn = (text, label, onclick, props) => {
+    const b = el('button', { type: 'button', textContent: text, onclick, ...props });
+    b.setAttribute('aria-label', label);
+    return b;
+  };
+let steps = [],
+  hours = [];
+async function keep(d) {
+  Object.assign(st, d);
+  paint();
+  try {
+    const r = await post('set', JSON.stringify(d));
+    if (r.ok) st = await r.json();
+    $('plannote').textContent = r.ok ? 'Saved' : 'That was not saved. Check the start and end times are different.';
+  } catch (e) {
+    $('plannote').textContent = 'Not saved: the tree computer is not answering.';
+  }
+  paint();
+}
+function planner() {
+  const shows = map.programs
+      .filter((p) => !p.needs.includes('camera') && !p.needs.includes('mic'))
+      .map((p) => [p.id, p.name]),
+    secs = (n) => (n < 60 ? n + ' s' : n % 60 ? n / 60 + ' min' : n / 60 + ' min'),
+    saveSteps = () => (keep({ routine: steps }), planner()),
+    saveHours = () => (keep({ hours }), planner());
+  $('steps').replaceChildren(
+    ...steps.map((q, i) =>
+      el(
+        'li',
+        {},
+        pick(shows, q[0], 'Program ' + (i + 1), (v) => ((q[0] = v), saveSteps())),
+        pick(
+          [...new Set([...TIMES, +q[1]])].sort((a, b) => a - b).map((n) => [n, secs(n)]),
+          q[1],
+          'How long',
+          (v) => ((q[1] = +v), saveSteps()),
+        ),
+        btn('\u2191', 'Move up', () => (steps.splice(i - 1, 0, ...steps.splice(i, 1)), saveSteps()), { disabled: !i }),
+        btn('\u00d7', 'Remove', () => (steps.splice(i, 1), saveSteps()), { disabled: steps.length < 2 }),
+      ),
+    ),
+  );
+  $('hours').replaceChildren(
+    ...hours.map((w, i) => {
+      const time = (k, label) => {
+          const t = el('input', {
+            type: 'time',
+            value: w[k],
+            required: true,
+            onchange: () => t.value && ((w[k] = t.value.slice(0, 5)), saveHours()),
+          });
+          t.setAttribute('aria-label', label);
+          return t;
+        },
+        day = (d) => {
+          const on = w.days.includes(d),
+            b = btn(
+              DAYS[d],
+              DAYS[d],
+              () => ((w.days = on ? w.days.filter((x) => x !== d) : [...w.days, d].sort()), saveHours()),
+            );
+          b.setAttribute('aria-pressed', on);
+          return b;
+        };
+      return el(
+        'div',
+        { className: 'window' },
+        el(
+          'div',
+          { className: 'times' },
+          time('from', 'On at'),
+          'to',
+          time('to', 'Off at'),
+          btn('\u00d7', 'Remove', () => (hours.splice(i, 1), saveHours()), { className: 'drop' }),
+        ),
+        el('div', { className: 'days' }, ...DAYS.map((_, d) => day(d))),
+        pick(
+          [
+            ['routine', 'Play the routine'],
+            ['shuffle', 'Shuffle the light shows'],
+            ['same', 'Whatever was on before'],
+          ],
+          w.play,
+          'What to play',
+          (v) => ((w.play = v), saveHours()),
+        ),
+      );
+    }),
+  );
+  paint();
+}
+$('plan').onclick = () => {
+  steps = structuredClone(st.routine || []);
+  hours = structuredClone(st.hours || []);
+  $('plannote').textContent = '';
+  $('hoursnote').textContent =
+    'You can still use the buttons at any time. What you choose stays until the next start or end time.';
+  planner();
+  $('planner').hidden = false;
+};
+$('planclose').onclick = () => {
+  $('planner').hidden = true;
+};
+$('planplay').onclick = () => {
+  stopCamera();
+  hush();
+  keep(st.routine_on ? { routine_on: false } : { routine_on: true, on: true });
+};
+$('addstep').onclick = () => {
+  steps.push(['classic', 60]);
+  keep({ routine: steps });
+  planner();
+};
+$('hourson').onclick = () => keep({ hours_on: !st.hours_on });
+$('addhours').onclick = () => {
+  hours.push({ from: '07:00', to: '09:00', days: [0, 1, 2, 3, 4], play: 'routine' });
+  keep({ hours });
+  planner();
+};
+// ---- which way we look
+const turn = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+let goal = null; // where the view is gliding to
+$('home').onclick = () => {
+  goal = st.front || 0;
+  pitch = 0.17;
+  spin = false;
+  $('spin').setAttribute('aria-pressed', false);
+};
 $('spin').onclick = (e) => {
   spin = !spin;
+  goal = null;
   e.target.setAttribute('aria-pressed', spin);
 };
 $('front').onclick = () => {
@@ -472,6 +642,7 @@ new ResizeObserver(() => {
 }).observe(cv);
 cv.onpointerdown = (e) => {
   drag = [e.clientX, e.clientY];
+  goal = null;
   cv.setPointerCapture(e.pointerId);
 };
 cv.onpointermove = (e) => {
@@ -483,21 +654,172 @@ cv.onpointermove = (e) => {
 cv.onpointerup = cv.onpointercancel = () => {
   drag = null;
 };
+// ---- the room around the tree, so you can tell which side is which
+function shape(pts, fill, line) {
+  g2.beginPath();
+  pts.forEach((q, i) => (i ? g2.lineTo(q[0], q[1]) : g2.moveTo(q[0], q[1])));
+  g2.closePath();
+  g2.fillStyle = fill;
+  g2.fill();
+  if (line) {
+    g2.strokeStyle = line;
+    g2.lineWidth = 1;
+    g2.stroke();
+  }
+}
+const shade = (hex, k) => 'rgb(' + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * k)) + ')';
+function solid3(proj, faces) {
+  // far faces first; each face is [points, colour]
+  faces
+    .map(([p, c, l]) => [p.map((q) => proj(...q)), c, l])
+    .map((q) => [q[0].reduce((s, v) => s + v[2], 0) / q[0].length, ...q])
+    .sort((a, b) => b[0] - a[0])
+    .forEach(([, p, c, l]) => shape(p, c, l));
+}
+function gift(proj, g, z0) {
+  const c = Math.cos(g.turn || 0),
+    s = Math.sin(g.turn || 0),
+    w = g.w / 2,
+    at = (x, y, z) => [g.x + x * c - y * s, g.y + x * s + y * c, z0 + z],
+    h = g.h,
+    r = w * 0.22,
+    sides = [];
+  for (const [ux, uy, k] of [
+    [0, -1, 0.62],
+    [1, 0, 0.5],
+    [0, 1, 0.4],
+    [-1, 0, 0.52],
+  ]) {
+    const tx = -uy,
+      ty = ux,
+      p = (t, z, e = 0) => at(ux * (w + e) + tx * t, uy * (w + e) + ty * t, z);
+    sides.push([[p(-w, 0), p(w, 0), p(w, h), p(-w, h)], shade(g.color, k)]);
+    sides.push([[p(-r, 0, 0.002), p(r, 0, 0.002), p(r, h, 0.002), p(-r, h, 0.002)], shade(g.ribbon, k + 0.1)]);
+  }
+  solid3(proj, sides);
+  const lid = (a, b, d, e, col) =>
+    shape(
+      [at(a, b, h), at(d, b, h), at(d, e, h), at(a, e, h)].map((q) => proj(...q)),
+      col,
+    );
+  lid(-w, -w, w, w, shade(g.color, 0.8));
+  lid(-r, -w, r, w, shade(g.ribbon, 0.9));
+  lid(-w, -r, w, r, shade(g.ribbon, 0.9));
+  for (const t of [-1, 1])
+    shape(
+      [at(0, 0, h), at(t * w * 0.75, -w * 0.25, h + w * 0.55), at(t * w * 0.75, w * 0.3, h + w * 0.4)].map((q) =>
+        proj(...q),
+      ),
+      shade(g.ribbon, 0.75),
+    );
+}
+function stairs(proj, q, z0) {
+  const P = q.profile,
+    y1 = q.y + q.depth,
+    line = 'rgba(190,150,110,.22)';
+  // each part is convex, far parts first
+  const parts = [];
+  for (let i = 0; i + 1 < P.length; i++) {
+    const [ax, az] = P[i],
+      [bx, bz] = P[i + 1];
+    parts.push([
+      [
+        [ax, q.y, az],
+        [bx, q.y, bz],
+        [bx, y1, bz],
+        [ax, y1, az],
+      ],
+      Math.abs(ax - bx) > Math.abs(az - bz) ? 'rgba(96,66,46,.55)' : 'rgba(66,45,32,.55)',
+      line,
+    ]);
+    if (Math.abs(ax - bx) > Math.abs(az - bz))
+      parts.push([
+        [
+          [ax, q.y, z0],
+          [bx, q.y, z0],
+          [bx, q.y, bz],
+          [ax, q.y, az],
+        ],
+        'rgba(44,40,52,.45)',
+        null,
+      ]);
+  }
+  solid3(proj, parts);
+}
+function scenery(proj, S) {
+  const s = map.scene || { gifts: [] },
+    z = s.floor ?? -0.06,
+    ring = (r, n = 48) =>
+      Array.from({ length: n }, (_, i) => proj(r * Math.cos((i / n) * 6.2832), r * Math.sin((i / n) * 6.2832), z));
+  shape(ring(1), '#1a1713', 'rgba(255,240,210,.10)');
+  shape(ring(0.52), '#221d17');
+  // an arrow on the floor, and the word FRONT, where people stand
+  const f = (st.front || 0) - Math.PI / 2,
+    on = (r, side) => proj(r * Math.cos(f) - side * Math.sin(f), r * Math.sin(f) + side * Math.cos(f), z);
+  shape([on(0.47, 0), on(0.56, -0.08), on(0.535, 0), on(0.56, 0.08)], '#f0b94a');
+  const w = on(0.65, 0);
+  g2.fillStyle = '#f0b94a';
+  g2.font = `600 ${Math.max(11, S * 0.036 * w[3])}px -apple-system, system-ui, sans-serif`;
+  g2.textAlign = 'center';
+  g2.fillText('FRONT', w[0], w[1] + 4);
+  const things = (s.gifts || []).map((g) => [proj(g.x, g.y, z)[2], () => gift(proj, g, z)]);
+  if (s.stairs) {
+    const p = s.stairs.profile,
+      x = (p[0][0] + p[p.length - 1][0]) / 2;
+    things.push([proj(x, s.stairs.y + s.stairs.depth / 2, z)[2], () => stairs(proj, s.stairs, z)]);
+  }
+  things.sort((a, b) => b[0] - a[0]);
+  things.filter((q) => q[0] > 0).forEach((q) => q[1]());
+  const t = 0.022,
+    a = proj(0, 0, z),
+    b = proj(0, 0, 0.12);
+  g2.fillStyle = '#4b3323';
+  g2.fillRect(a[0] - S * t, b[1], S * t * 2, a[1] - b[1]);
+  return () => things.filter((q) => q[0] <= 0).forEach((q) => q[1]());
+}
+function foliage(proj, cy, sy) {
+  // see-through branches between the far lights and the near ones
+  g2.globalCompositeOperation = 'source-over';
+  for (const [lo, hi, r0, r1] of [
+    [0.03, 0.42, 0.35, 0.1],
+    [0.27, 0.65, 0.27, 0.07],
+    [0.52, 0.85, 0.2, 0.05],
+    [0.73, 1.02, 0.13, 0],
+  ]) {
+    const e = (r, z) => proj(r * cy, r * sy, z);
+    shape(
+      [
+        e(-r0, lo),
+        ...Array.from({ length: 9 }, (_, i) => e(-r0 + ((i + 1) / 10) * 2 * r0, lo - (i % 2 ? 0.012 : 0.035))),
+        e(r0, lo),
+        e(r1, hi),
+        e(-r1, hi),
+      ],
+      'rgba(11,42,27,.62)',
+    );
+  }
+  g2.globalCompositeOperation = 'lighter';
+}
 function draw(now) {
   requestAnimationFrame(draw);
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (!map || !W) return;
   if (spin && !drag) yaw += dt * 0.25;
+  if (goal !== null) {
+    const left = turn(goal - yaw);
+    yaw += left * Math.min(1, dt * 7);
+    if (Math.abs(left) < 0.004) goal = null;
+  }
   g2.globalCompositeOperation = 'source-over';
   g2.clearRect(0, 0, W, H);
-  const S = Math.min(H * 0.7, W * 1.15),
+  const S = Math.min(H * (H < 520 ? 0.57 : 0.64), W * 0.6),
     cy = Math.cos(yaw),
     sy = Math.sin(yaw),
     cp = Math.cos(pitch),
     sp = Math.sin(pitch),
     X0 = W / 2,
-    Y0 = H * 0.5,
+    Y0 = H * 0.47,
     proj = (x, y, z) => {
       const a = x * cy + y * sy,
         b = -x * sy + y * cy,
@@ -506,18 +828,7 @@ function draw(now) {
         f = 2.6 / (2.6 + dep);
       return [X0 + a * S * f, Y0 - (h * cp + b * sp) * S * f, dep, f];
     };
-  g2.strokeStyle = 'rgba(120,150,130,.16)';
-  g2.lineWidth = 1;
-  for (const z of [0, 0.25, 0.5, 0.75]) {
-    g2.beginPath();
-    for (let i = 0; i <= 40; i++) {
-      const t = (i / 40) * 6.2832,
-        r = 0.345 - 0.3 * z,
-        q = proj(r * Math.cos(t), r * Math.sin(t), z);
-      i ? g2.lineTo(q[0], q[1]) : g2.moveTo(q[0], q[1]);
-    }
-    g2.stroke();
-  }
+  const front = scenery(proj, S);
   let m = 12;
   for (let i = 0; i < 1800; i++) if (colors[i] > m) m = colors[i];
   peak += (m - peak) * 0.08;
@@ -527,7 +838,12 @@ function draw(now) {
       .filter((q) => !hide.has(q[4]))
       .sort((a, b) => b[2] - a[2]);
   g2.globalCompositeOperation = 'lighter';
+  let body = false;
   for (const [x, y, d, f, i] of P) {
+    if (!body && d < 0.02) {
+      body = true;
+      foliage(proj, cy, sy);
+    }
     const c = [0, 1, 2].map((k) => Math.round(255 * Math.pow(Math.min(1, colors[i * 3 + k] / peak), 0.62))),
       l = Math.max(...c) / 255,
       r = S * 0.0066 * f,
@@ -548,6 +864,8 @@ function draw(now) {
     g2.arc(x, y, r, 0, 7);
     g2.fill();
   }
+  g2.globalCompositeOperation = 'source-over';
+  front();
 }
 async function loadMap() {
   for (;;) {
@@ -582,6 +900,7 @@ async function loadMap() {
   await loadMap();
   try {
     st = await (await fetch('status')).json();
+    yaw = st.front || 0;
     const p = map.programs.find((q) => q.id === st.program);
     if (p) {
       group = p.group;

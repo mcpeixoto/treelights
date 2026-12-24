@@ -1,3 +1,4 @@
+import datetime
 import http.client, json, pathlib, sys, threading
 import numpy as np, pytest
 
@@ -225,3 +226,81 @@ def test_hearing_does_not_flicker_between_beats():
         s.step(1 / 40)
         seen.append(s.active)
     assert all(seen[20:])
+
+
+def at(day, hhmm):  # 2026-12-21 is a Monday
+    return datetime.datetime(2026, 12, 21 + day, int(hhmm[:2]), int(hhmm[3:]))
+
+
+def test_hours_open_and_close():
+    late = [{"from": "18:00", "to": "01:30", "days": [4], "play": "same"}]  # Friday night
+    assert (
+        app.window(late, at(4, "17:59")) is None
+        and app.window(late, at(4, "18:00"))
+        and app.window(late, at(5, "01:29"))
+    )
+    assert app.window(late, at(5, "01:30")) is None and app.window(late, at(4, "00:30")) is None
+    day = [{"from": "08:00", "to": "09:00", "days": [0], "play": "same"}]
+    assert (
+        app.window(day, at(0, "08:30"))
+        and app.window(day, at(0, "09:00")) is None
+        and app.window(day, at(1, "08:30")) is None
+    )
+
+
+def test_hours_switch_the_lights_but_respect_people(eng, monkeypatch):
+    monkeypatch.setattr(eng, "follow_hours", lambda now=None: None)
+    eng.update(
+        {"hours": [{"from": "17:00", "to": "23:00", "days": list(range(7)), "play": "routine"}], "hours_on": True}
+    )
+    monkeypatch.undo()
+    eng.follow_hours(at(0, "16:00"))
+    assert eng.cfg["on"] is False
+    eng.follow_hours(at(0, "17:00"))
+    assert eng.cfg["on"] and eng.cfg["routine_on"] and eng.cfg["program"] == eng.cfg["routine"][0][0]
+    eng.update({"on": False})
+    eng.follow_hours(at(0, "18:00"))
+    assert eng.cfg["on"] is False  # switched off by hand, stays off until the next window
+    eng.follow_hours(at(0, "23:00"))
+    eng.follow_hours(at(1, "17:00"))
+    assert eng.cfg["on"] is True
+    monkeypatch.setattr(eng, "follow_hours", lambda now=None: None)
+    eng.update({"hours_on": False, "routine_on": False})
+
+
+def test_routine_goes_around_and_shuffle_replaces_it(eng):
+    eng.update({"routine": [["fire", 10], ["candy", 20]], "routine_on": True})
+    seen = [eng.cfg["program"]]
+    for _ in range(3):
+        eng.next_step()
+        seen.append(eng.cfg["program"])
+    assert seen == ["fire", "candy", "fire", "candy"]
+    eng.update({"auto": True})
+    assert not eng.cfg["routine_on"]
+    eng.update({"auto": False})
+
+
+def test_bad_routines_and_hours_are_refused(eng):
+    w = {"from": "17:00", "to": "23:00", "days": [0], "play": "same"}
+    bad = [{"routine": [["nope", 10]]}, {"routine": [["fire", 1]]}, {"routine": [["mirror", 30]]}, {"routine": "x"}]
+    bad += [
+        {"hours": [{**w, **q}]}
+        for q in ({"from": "25:00"}, {"to": "17:00"}, {"days": [7]}, {"play": "x"}, {"from": "9:00"})
+    ]
+    for d in bad:
+        with pytest.raises((ValueError, KeyError, TypeError, AttributeError)):
+            eng.update(d)
+
+
+def test_scenery_is_well_formed():
+    s = app.scenery()
+    assert len(s["gifts"]) >= 3 and all({"x", "y", "w", "h", "color", "ribbon"} <= set(g) for g in s["gifts"])
+
+
+def test_new_scan_keeps_facing_the_same_way():
+    old = load_map()
+    a = 1.1
+    P = np.array(old["pos"])
+    P[:, :2] = P[:, :2] @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
+    new = treemap.same_way({**old, "pos": P.tolist()}, old)
+    assert np.abs(np.array(new["pos"]) - old["pos"]).max() < 1e-3

@@ -348,6 +348,187 @@ class Snake:
         return np.maximum(o, a[:, None] * [1, 0, 0])
 
 
+def spin(P, a, b):
+    """Turn points around the trunk by a and tip them by b."""
+    x, y, z = P.T
+    x, y = x * np.cos(a) - y * np.sin(a), x * np.sin(a) + y * np.cos(a)
+    return np.stack([x, y * np.cos(b) - z * np.sin(b), y * np.sin(b) + z * np.cos(b)], 1)
+
+
+def sweep(c):
+    """Flat walls of colour crossing the tree: from the side, from the front, from below, then corner to corner."""
+    ways = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.7, 0, 0.7], [-0.7, 0, 0.7], [0, 0.7, 0.7]])
+    turn, f = divmod(c.t / 1.7, 1)
+    d = (c.P - [0, 0, 0.45]) @ ways[int(turn) % 6]
+    if int(turn) % 2:
+        d = -d
+    edge = -0.6 + 1.2 * f
+    new, old = hsv(turn * 0.17, 1, 0.3), hsv((turn - 1) * 0.17, 1, 0.3)
+    return np.where((d < edge)[:, None], new, old) + hsv(turn * 0.17, 0.35, glow(d - edge, 0.05))
+
+
+def door(c):
+    """Two crossed sheets of light turning like a revolving door, tilting as they go."""
+    q = spin(c.P - [0, 0, 0.45], c.t * 1.1, 0.5 * np.sin(c.t * 0.6))
+    a = hsv(c.t * 0.07, 0.95, glow(q[:, 0], 0.05))
+    return np.maximum(a, hsv(c.t * 0.07 + 0.45, 0.95, glow(q[:, 1], 0.05))) + [0.003, 0, 0.014]
+
+
+def whirlpool(c):
+    """Three twisted sheets spinning faster near the trunk, pulling everything down."""
+    a = c.ang + 7 * c.z + 5 * np.exp(-c.r * 7) + c.t * 2.6
+    d = np.abs((a * 3 / 2 + np.pi / 2) % np.pi - np.pi / 2) / 1.5
+    foam = np.clip(np.sin(c.z * 26 + c.t * 9 + c.ang * 2), 0, 1) ** 4
+    return (
+        hsv(0.5 + 0.22 * c.z + 0.05 * np.sin(c.t * 0.5), 0.9, glow(d, 0.36))
+        + foam[:, None] * glow(d, 0.36)[:, None] * 0.5
+        + [0, 0.002, 0.03]
+    )
+
+
+def tornado(c):
+    """A funnel, narrow at the bottom, wandering as it spins."""
+    q = c.P - np.stack([0.07 * np.sin(c.t * 0.9 + c.z * 3), 0.07 * np.cos(c.t * 0.7 + c.z * 3), 0 * c.z], 1)
+    r, a = np.hypot(q[:, 0], q[:, 1]), np.arctan2(q[:, 1], q[:, 0])
+    wall = glow(r - (0.02 + 0.2 * np.clip(c.z, 0, 1) ** 1.6), 0.055)
+    return hsv(0.5 + 0.2 * c.z, 0.85, wall * (0.25 + 0.75 * np.clip(np.sin(a * 2 + c.z * 12 - c.t * 9), 0, 1))) + [
+        0,
+        0.004,
+        0.02,
+    ]
+
+
+def galaxy(c):
+    q = spin(c.P - [0, 0, 0.45], c.t * 0.25, 0.5 + 0.35 * np.sin(c.t * 0.3))
+    r, a = np.hypot(q[:, 0], q[:, 1]), np.arctan2(q[:, 1], q[:, 0])
+    disc = glow(q[:, 2], 0.13)
+    arms = np.clip(np.cos(2 * a - 16 * r + c.t * 2.2), 0, 1) ** 1.5
+    core = glow(np.linalg.norm(q, axis=1), 0.11)
+    return (
+        hsv(0.62 + 0.9 * r, 0.8, disc * (0.1 + 0.9 * arms))
+        + np.array([1, 0.8, 0.45]) * core[:, None]
+        + [0.004, 0, 0.014]
+    )
+
+
+def plasma(c):
+    a, b = noise(c.P * 1.5, c.t * 1.1, 21), noise(c.P * 1.2 + 3, c.t * 0.8, 22)
+    return hsv(0.5 * a + c.t * 0.05, 0.95, 0.25 + 0.75 * np.clip(0.5 + b, 0, 1))
+
+
+def atom(c):
+    q = c.P - [0, 0, 0.45]
+    d = np.linalg.norm(q, axis=1)
+    o = np.array([1, 0.35, 0.1]) * (glow(d, 0.1) * (0.8 + 0.2 * np.sin(c.t * 9)))[:, None]
+    for k in range(3):
+        w = spin(q, c.t * 0.3 + k * TAU / 3, 1.05)
+        ring = glow(np.hypot(np.hypot(w[:, 0], w[:, 1]) - 0.25, w[:, 2]), 0.055)
+        e = c.t * (2.6 + 0.5 * k) + k
+        ball = glow(np.linalg.norm(w - [0.25 * np.cos(e), 0.25 * np.sin(e), 0], axis=1), 0.09)
+        o = np.maximum(o, hsv(0.5 + 0.13 * k, 0.9, 0.22 * ring) + ball[:, None] * hsv(0.5 + 0.13 * k, 0.5, 1))
+    return o
+
+
+def donut(c):
+    q = spin(c.P - [0, 0, 0.42], c.t * 0.5, c.t * 0.8)
+    a = np.arctan2(q[:, 1], q[:, 0])
+    return hsv(a / TAU + c.t * 0.1, 0.9, glow(np.hypot(np.hypot(q[:, 0], q[:, 1]) - 0.21, q[:, 2]), 0.1)) + [
+        0.004,
+        0,
+        0.012,
+    ]
+
+
+def meteors(c):
+    """Streaks falling diagonally through the tree."""
+    o = np.zeros((N, 3)) + [0.002, 0.004, 0.02]
+    for k in range(9):
+        g = c.rnd[k + 80]
+        cycle = c.t * (0.35 + 0.25 * g[0]) + g[1]
+        h = c.rnd[(k * 37 + int(cycle) * 11) % N]
+        head = np.array([(h[0] - 0.5) * 0.5, (h[1] - 0.5) * 0.5, 1.15]) + np.array([0.12, 0.05, -1.5]) * (cycle % 1)
+        d = c.P - head
+        back = d @ np.array([-0.08, -0.03, 0.996])
+        side = np.sqrt(np.clip((d**2).sum(1) - back**2, 0, None))
+        o = np.maximum(
+            o, hsv(0.55 + 0.5 * h[2], 0.45, glow(side, 0.055) * np.where(back > 0, np.exp(-back * 5), glow(back, 0.04)))
+        )
+    return o
+
+
+class Ripples:
+    """Bubbles of light that open at random places inside the tree."""
+
+    def __init__(self):
+        self.b = []
+        self.next = 0.0
+
+    def __call__(self, c):
+        if c.t >= self.next:
+            self.next = c.t + np.random.uniform(0.5, 1.0)
+            self.b.append((c.t, c.P[np.random.choice(np.nonzero(c.on)[0])], np.random.random()))
+        self.b = [q for q in self.b if c.t - q[0] < 2]
+        o = np.zeros((N, 3)) + [0, 0.004, 0.016]
+        for t, p, h in self.b:
+            age = c.t - t
+            o = o + hsv(h, 0.9, glow(np.linalg.norm(c.P - p, axis=1) - age * 0.4, 0.06) * (1 - age / 2))
+        return o
+
+
+class Spread:
+    """One light catches a colour and passes it to its neighbours until the whole tree has it."""
+
+    def __init__(self):
+        self.h = np.full(N, 0.6)
+        self.new = np.zeros(N, bool)
+        self.age = np.full(N, 9.0)
+        self.hue = 0.6
+        self.wait = 0.0
+
+    def __call__(self, c):
+        self.age += c.dt
+        self.wait -= c.dt
+        if self.new[c.on].mean() > 0.97 or not self.new.any():
+            self.hue = (self.hue + np.random.uniform(0.25, 0.6)) % 1
+            self.new[:] = False
+            i = np.random.choice(np.nonzero(c.on)[0])
+            self.new[i] = True
+            self.h[i] = self.hue
+            self.age[i] = 0
+            self.start = c.P[i]
+            self.reach = 0.0
+        self.reach += c.dt * 0.45
+        near = self.new[c.near].any(1) & (np.random.random(N) < c.dt * 9)
+        now = ~self.new & (near | (np.linalg.norm(c.P - self.start, axis=1) < self.reach - 0.25))
+        self.new |= now
+        self.h[now] = self.hue
+        self.age[now] = 0
+        flash = np.exp(-self.age * 4)
+        return hsv(self.h, 1 - 0.7 * flash, 0.4 + 0.6 * flash)
+
+
+def path(c, a, z, reach=0.02):
+    """The point on the outside of the tree at angle a and height z."""
+    r = max(0.05, 0.345 - 0.24 * z - reach)
+    return np.array([r * np.cos(a), r * np.sin(a), z])
+
+
+def pacman(c):
+    """Eats the dots around the tree, with four ghosts behind."""
+    lane = glow(c.z - 0.4 - 0.05 * np.sin(c.ang * 2), 0.07) * c.on
+    a = (c.t * 1.1) % TAU
+    ahead = (c.ang - a) % TAU
+    dots = lane * (np.sin(c.ang * 14) > 0.3) * (ahead < TAU - 1.9)
+    o = np.zeros((N, 3)) + [0, 0, 0.02] + np.array([0.35, 0.3, 0.2]) * dots[:, None]
+    for k, col in enumerate(([1, 0.85, 0], [1, 0, 0], [1, 0.3, 0.6], [0, 0.8, 1], [1, 0.4, 0])):
+        b = a - k * 0.52 - (0.25 if k else 0)
+        d = np.linalg.norm(c.P - path(c, b, 0.4 + 0.05 * np.sin(b * 2)), axis=1)
+        size = 0.13 if k == 0 else 0.09
+        chomp = 1 if k else 0.75 + 0.25 * np.sign(np.sin(c.t * 12))
+        o = np.where((d < size * chomp)[:, None], col, o)
+    return o
+
+
 # ---- nature
 def fire(c):
     n = noise(c.P * [1.6, 1.6, 1.1] - [0, 0, c.t * 0.75], c.t * 1.5, 2)
@@ -471,6 +652,39 @@ def fairy(c):
         + np.array([1, 0.95, 0.7]) * glow(np.linalg.norm(c.P - q, axis=1), 0.11)[:, None]
         + (hsv(c.t, 0.4, 1) * max(0, np.sin((s - 1) * np.pi * 4)) if s > 1 else 0)
     )
+
+
+def train(c):
+    """A little train that winds up the tree, with a headlight and coloured wagons."""
+    o = np.array([0.0, 0.09, 0.012]) * np.ones((N, 3))
+    turns = 3.2
+    s = (c.t * 0.07) % 1.25
+    for k in range(9):
+        u = s - 0.022 * k - (0.012 if k else 0)
+        if 0 < u < 1:
+            q = path(c, u * TAU * turns, 0.03 + 0.9 * u)
+            col = [1, 0.9, 0.6] if k == 0 else [1, 0.02, 0.02] if k == 1 else hsv(k * 0.21, 1)
+            o = np.where((np.linalg.norm(c.P - q, axis=1) < 0.06)[:, None], col, o)
+    return o
+
+
+def sleigh(c):
+    """Santa's red sleigh flies around, pulled by reindeer, leaving gold dust. Rudolph leads."""
+    o = np.array([0.0, 0.02, 0.09]) * (0.6 + 0.4 * np.clip(np.sin(c.t + c.rnd[:, 0] * 40), 0, 1))[:, None]
+    a = c.t * 0.9
+    height = lambda b: 0.5 + 0.25 * np.sin(b * 0.5)
+    back = (a - c.ang) % TAU
+    dust = (
+        np.exp(-back * 1.3)
+        * glow(c.z - height(a - back), 0.09)
+        * (c.rnd[(np.arange(N) + int(c.t * 8) * 7) % N, 1] > 0.4)
+    )
+    o = o + np.array([1, 0.6, 0.12]) * dust[:, None]
+    for k in range(5):
+        b = a + 0.42 * k
+        d = np.linalg.norm(c.P - path(c, b, height(b)), axis=1)
+        o = np.where((d < (0.11 if k == 0 else 0.055))[:, None], [1, 0, 0] if k in (0, 4) else [0.7, 0.35, 0.1], o)
+    return o
 
 
 def heart(c):
@@ -953,12 +1167,26 @@ PROGRAMS = {
         ("helix", "DNA", "3D", "Two strands twisting around each other", "", helix),
         ("pulse", "Shockwave", "3D", "Spheres expanding from the centre", "", pulse),
         ("lighthouse", "Lighthouse", "3D", "Two beams sweeping around", "", lighthouse),
+        ("sweep", "Moving walls", "3D", "Walls of colour crossing from every side", "", sweep),
+        ("door", "Revolving door", "3D", "Two crossed sheets of light turning", "", door),
+        ("whirlpool", "Whirlpool", "3D", "Twisted sheets spinning down the trunk", "", whirlpool),
+        ("tornado", "Tornado", "3D", "A spinning funnel that wanders", "", tornado),
+        ("galaxy", "Galaxy", "3D", "Spiral arms turning around a bright core", "", galaxy),
+        ("atom", "Atom", "3D", "Electrons racing around a nucleus", "", atom),
+        ("donut", "Donut", "3D", "A glowing ring tumbling in space", "", donut),
+        ("meteors", "Meteors", "3D", "Shooting stars falling through the tree", "", meteors),
+        ("ripples", "Bubbles", "3D", "Bubbles of light opening everywhere", "", Ripples),
+        ("spread", "Colour spread", "3D", "One light passes its colour to all the others", "", Spread),
+        ("plasma", "Plasma", "3D", "Colours melting into each other", "", plasma),
+        ("pacman", "Pac chase", "3D", "Eats the dots with four ghosts behind", "", pacman),
         ("classic", "Classic tree", "Christmas", "Green tree, baubles, golden star", "", classic),
         ("candy", "Candy cane", "Christmas", "Red and white stripes climbing", "", candy),
         ("snowfall", "Snowfall", "Christmas", "Flakes drifting down and settling", "", snowfall),
         ("twinkle", "Golden twinkle", "Christmas", "Warm, calm sparkle", "", twinkle),
         ("gift", "Gift wrap", "Christmas", "The tree as a wrapped present", "", gift),
         ("fairy", "Fairy", "Christmas", "A fairy lights the tree as she climbs", "", fairy),
+        ("sleigh", "Santa's sleigh", "Christmas", "Santa flies around leaving gold dust", "", sleigh),
+        ("train", "Christmas train", "Christmas", "A little train winds up the tree", "", train),
         ("solid", "One colour", "Christmas", "A calm, single colour", "color", solid),
         ("fire", "Fire", "Nature", "Flames rising from the base", "", fire),
         ("aurora", "Aurora", "Nature", "Slow northern lights", "", aurora),

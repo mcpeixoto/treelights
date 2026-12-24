@@ -1,0 +1,72 @@
+{
+ "about": "Things around the tree, shown in the 3D view so you can tell which side is which. x right, y away from the front, z up; the tree is 1 tall.",
+ "floor": -0.06,
+ "gifts": [
+  {
+   "x": -0.68,
+   "y": -0.16,
+   "w": 0.17,
+   "h": 0.2,
+   "color": "#e9e4d8",
+   "ribbon": "#c8352b",
+   "turn": 0.3
+  },
+  {
+   "x": -0.5,
+   "y": -0.2,
+   "w": 0.19,
+   "h": 0.15,
+   "color": "#c8352b",
+   "ribbon": "#f0d9a0",
+   "turn": -0.25
+  },
+  {
+   "x": -0.57,
+   "y": 0.0,
+   "w": 0.16,
+   "h": 0.27,
+   "color": "#2b3a55",
+   "ribbon": "#e0b04a",
+   "turn": 0.1
+  },
+  {
+   "x": -0.36,
+   "y": -0.13,
+   "w": 0.13,
+   "h": 0.12,
+   "color": "#2f7d4f",
+   "ribbon": "#f4efe2",
+   "turn": 0.6
+  }
+ ],
+ "stairs": {
+  "y": 0.14,
+  "depth": 0.45,
+  "profile": [
+   [
+    -0.955,
+    0.726
+   ],
+   [
+    -0.651,
+    0.742
+   ],
+   [
+    -0.663,
+    0.616
+   ],
+   [
+    -0.426,
+    0.631
+   ],
+   [
+    -0.431,
+    0.511
+   ],
+   [
+    -0.235,
+    0.526
+   ]
+  ]
+ }
+}
