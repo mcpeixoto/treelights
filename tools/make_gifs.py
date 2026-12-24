@@ -72,8 +72,8 @@ def strip(name, keys, seconds=4, turn=True):
 
 
 STRIPS = {
-    "3d": (["vortex", "fireworks", "cube", "planets"], 4, True),
-    "christmas": (["classic", "candy", "gift", "fire"], 4, True),
+    "3d": (["whirlpool", "fireworks", "cube", "galaxy"], 4, True),
+    "christmas": (["classic", "candy", "sleigh", "fire"], 4, True),
     "music": (["party", "equalizer", "waves", "disco"], 4, False),
     "you": (["dance", "burning", "echo", "dancer"], 4, False),
 }

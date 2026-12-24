@@ -30,8 +30,9 @@
           </div>
         </div>
         <div id="view">
-          <button id="spin" type="button" aria-pressed="true">Rotate view</button
-          ><button id="front" type="button">Face words this way</button>
+          <button id="home" type="button">Front view</button
+          ><button id="spin" type="button" aria-pressed="false">Rotate</button
+          ><button id="front" type="button" hidden>Make this the front</button>
         </div>
       </section>
       <section id="panel">
@@ -48,6 +49,7 @@
           <div class="row">
             <button id="power" type="button" aria-pressed="true">Lights on</button
             ><button id="auto" type="button" aria-pressed="false">Shuffle</button
+            ><button id="plan" type="button" aria-pressed="false">Routine</button
             ><button id="more" type="button">Setup</button>
           </div>
         </div>
@@ -62,7 +64,25 @@
         ><button id="scanclose" type="button">Close</button>
       </div>
     </div>
-    <div id="setup" hidden role="dialog" aria-modal="true" aria-label="Setup">
+    <div id="planner" class="cover" hidden role="dialog" aria-modal="true" aria-label="Routine and hours">
+      <div class="sheet">
+        <div class="head">
+          <h2>Routine</h2>
+          <button id="planclose" type="button">Done</button>
+        </div>
+        <p>Plays these one after the other, then starts again.</p>
+        <button id="planplay" type="button" aria-pressed="false">Play routine</button>
+        <ol id="steps"></ol>
+        <button id="addstep" type="button">Add a program</button>
+        <h2>Hours</h2>
+        <p id="hoursnote"></p>
+        <button id="hourson" type="button" aria-pressed="false">Turn on and off by itself</button>
+        <div id="hours"></div>
+        <button id="addhours" type="button">Add hours</button>
+        <p id="plannote" role="status"></p>
+      </div>
+    </div>
+    <div id="setup" class="cover" hidden role="dialog" aria-modal="true" aria-label="Setup">
       <div class="sheet">
         <h2>Setup</h2>
         <h3>3D map</h3>

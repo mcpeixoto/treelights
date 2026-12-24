@@ -57,6 +57,23 @@ def build(leds):
     }
 
 
+def same_way(new, old):
+    """Turn a new map so it faces like the old one, wherever the scan started. The scenery and the front then still fit."""
+    A, B = np.array(new["pos"])[:, :2], np.array(old["pos"])[:, :2]
+    both = [
+        i for i in set(new["measured"]) & set(old["measured"]) if i not in set(new["off_tree"]) | set(old["off_tree"])
+    ]
+    if len(both) < 30:
+        return new
+    z = (A[both] @ [1, 1j]).conj() * (B[both] @ [1, 1j])
+    if abs(z.sum()) < 0.5 * np.abs(z).sum():
+        return new  # the lights were moved around, so there is no old direction to keep
+    t = np.angle(z.sum())
+    A = A @ np.array([[np.cos(t), np.sin(t)], [-np.sin(t), np.cos(t)]])
+    new["pos"] = [[round(float(x), 4), round(float(y), 4), p[2]] for (x, y), p in zip(A, new["pos"])]
+    return new
+
+
 def quality(m):
     P = np.array(m["pos"])
     k = m["measured"]

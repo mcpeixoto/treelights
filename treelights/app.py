@@ -1,7 +1,7 @@
 """The tree app. Tablet: http://<this computer's address>:8000   This computer: http://localhost:18791
 Draws the programs, sends them to the lights, serves the page, and tracks people from the tablet camera."""
 
-import http.server, json, os, pathlib, random, signal, socket, ssl, subprocess, sys, threading, time
+import datetime, http.server, json, os, pathlib, random, signal, socket, ssl, subprocess, sys, threading, time
 import numpy as np
 from . import lights, treemap
 from .programs import BANDS, N, PROGRAMS, load, make
@@ -33,6 +33,8 @@ def lan():
 
 SAVE = HERE / "settings.json"
 IDLE_MA = 600  # what the lights use while dark
+ROUTINE = [["classic", 90], ["sleigh", 60], ["snowfall", 60], ["galaxy", 45], ["train", 60], ["fireworks", 60]]
+ROUTINE += [["candy", 45], ["aurora", 60], ["donut", 45], ["fairy", 60], ["heart", 30], ["gift", 45]]
 NOTE = {"text": "", "done": False}
 EMPTY = {"jpg": b"", "t": 0.0, "n": 0}
 SRC = {"mac": dict(EMPTY), "phone": dict(EMPTY)}
@@ -42,6 +44,33 @@ def pool(k):
     """Shuffle stays with programs that need the same thing: music with music, camera with camera, the rest together."""
     kind = lambda q: "camera" if "camera" in PROGRAMS[q][3] else "mic" if "mic" in PROGRAMS[q][3] else "show"
     return [q for q, v in PROGRAMS.items() if kind(q) == kind(k) and "text" not in v[3] and q != "solid"]
+
+
+def minutes(s):
+    h, m = s.split(":")
+    if len(s) != 5 or not (0 <= int(h) <= 23 and 0 <= int(m) <= 59):
+        raise ValueError(s)
+    return int(h) * 60 + int(m)
+
+
+def window(hours, now):
+    """The first time window that is open now, or None. A window that ends after midnight belongs to the day it starts."""
+    t, day = now.hour * 60 + now.minute, now.weekday()
+    for w in hours:
+        a, b = minutes(w["from"]), minutes(w["to"])
+        if (a <= t < b if a < b else t >= a) and day in w["days"]:
+            return w
+        if a > b and t < b and (day - 1) % 7 in w["days"]:
+            return w
+    return None
+
+
+def scenery():
+    """Presents and stairs around the tree. Only for the picture on the page."""
+    try:
+        return json.loads((HERE / "data/scene.json").read_text())
+    except (OSError, ValueError):
+        return {"floor": -0.06, "gifts": []}
 
 
 class Engine:
@@ -58,6 +87,11 @@ class Engine:
             "text": "HELLO",
             "front": 0.0,
             "mirror": True,
+            "routine_on": False,
+            "routine": ROUTINE,
+            "hours_on": False,
+            "hours": [{"from": "17:00", "to": "23:30", "days": [0, 1, 2, 3, 4, 5, 6], "play": "routine"}],
+            "window": None,
         }
         try:
             self.cfg.update({k: v for k, v in json.loads(SAVE.read_text()).items() if k in self.cfg})
@@ -75,6 +109,7 @@ class Engine:
         self.fade = 1.0
         self.since = time.time()
         self.error = ""
+        self.step = -1
         self.pick(self.cfg["program"] if self.cfg["program"] in PROGRAMS else "vortex")
         self.apply()
 
@@ -91,6 +126,40 @@ class Engine:
         self.since = time.time()
         self.scene.t = 0.0
 
+    def next_step(self):
+        steps = self.cfg["routine"]
+        if steps:
+            self.step = (self.step + 1) % len(steps)
+            self.pick(steps[self.step][0])
+        else:
+            self.cfg["routine_on"] = False
+
+    def save(self):
+        tmp = SAVE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.cfg))
+        tmp.replace(SAVE)
+
+    def follow_hours(self, now=None):
+        """Act only when a window opens or closes, so what somebody chooses by hand stays until then."""
+        w = window(self.cfg["hours"], now or datetime.datetime.now()) if self.cfg["hours_on"] else None
+        key = json.dumps(w, sort_keys=True) if w else "closed" if self.cfg["hours_on"] else None
+        if key == self.cfg["window"]:
+            return
+        with self.lock:
+            self.cfg["window"] = key
+            if w:
+                self.cfg["on"] = True
+                if w["play"] in ("routine", "shuffle"):
+                    self.cfg["routine_on"], self.cfg["auto"] = w["play"] == "routine", w["play"] == "shuffle"
+                    self.step = -1
+                    if w["play"] == "routine":
+                        self.next_step()
+                    elif PROGRAMS[self.cfg["program"]][3]:
+                        self.pick("classic")
+            elif key == "closed":
+                self.cfg["on"] = False
+            self.save()
+
     def apply(self):
         c = self.cfg["color"].lstrip("#")
         self.scene.color = (np.array([int(c[i : i + 2], 16) for i in (0, 2, 4)]) / 255) ** 2.0
@@ -98,7 +167,24 @@ class Engine:
         self.scene.set_front(self.cfg["front"])
 
     def update(self, d):
+        def steps(v):
+            good = lambda q: len(q) == 2 and PROGRAMS[q[0]] and not set(PROGRAMS[q[0]][3].split()) & {"camera", "mic"}
+            return isinstance(v, list) and len(v) <= 60 and all(good(q) and 5 <= float(q[1]) <= 3600 for q in v)
+
+        def hours(v):
+            good = lambda q: (
+                set(q) == {"from", "to", "days", "play"}
+                and minutes(q["from"]) != minutes(q["to"])
+                and all(type(d) is int and 0 <= d <= 6 for d in q["days"])
+                and q["play"] in ("routine", "shuffle", "same")
+            )
+            return isinstance(v, list) and len(v) <= 12 and all(good(q) for q in v)
+
         ok = {
+            "routine": steps,
+            "routine_on": lambda v: isinstance(v, bool),
+            "hours": hours,
+            "hours_on": lambda v: isinstance(v, bool),
             "program": lambda v: v in PROGRAMS,
             "on": lambda v: isinstance(v, bool),
             "auto": lambda v: isinstance(v, bool),
@@ -119,8 +205,16 @@ class Engine:
                     self.pick(v) if v != self.cfg["program"] else None
                 else:
                     self.cfg[k] = v
+            if d.get("auto"):
+                self.cfg["routine_on"] = False
+            if d.get("routine_on"):
+                self.cfg["auto"] = False
+                self.step = -1
+                self.next_step()
             self.apply()
-            SAVE.write_text(json.dumps(self.cfg))
+            self.save()
+        if "hours" in d or "hours_on" in d:
+            self.follow_hours()
 
     def frame(self, dt):
         s, c = self.scene, self.cfg
@@ -150,6 +244,9 @@ class Engine:
                 with self.lock:
                     if self.cfg["auto"] and now - self.since > float(self.cfg["every"]):
                         self.pick(random.choice([k for k in pool(self.cfg["program"]) if k != self.cfg["program"]]))
+                    steps, i = self.cfg["routine"], max(0, self.step)
+                    if self.cfg["routine_on"] and (i >= len(steps) or now - self.since > float(steps[i][1])):
+                        self.next_step()
                     if now - self.person_t > 1.2:
                         self.scene.person = None
                     try:
@@ -164,6 +261,15 @@ class Engine:
                 self.fps = n / (now - t0)
                 n, t0 = 0, now
             time.sleep(max(0.002, 1 / 40 - (time.time() - now)))
+
+    def clock(self):
+        while True:
+            try:
+                self.follow_hours()
+            except Exception as e:
+                self.error = f"hours: {e!r}"
+                print(self.error, flush=True)
+            time.sleep(2)
 
     def watch(self):
         """Notice when the controller restarts or the cable comes back, and set it up again."""
@@ -230,7 +336,7 @@ class Scan:
             NOTE["text"] = "Calculating the 3D map. This takes a minute..."
             subprocess.run([sys.executable, "-m", "treelights.solve"], cwd=HERE, timeout=240, check=True)
             d = json.loads(f.read_text())
-            d["map"] = treemap.build(d["leds"])
+            d["map"] = treemap.same_way(treemap.build(d["leds"]), json.loads(old)["map"])
             q = treemap.quality(d["map"])
             print(q, flush=True)
             good = q["measured"] >= 250 and q["neighbour95"] < 0.2
@@ -266,6 +372,7 @@ def status():
         "fps": round(E.fps),
         "person": p is not None,
         "scanning": Scan.busy,
+        "step": E.step,
         "note": NOTE["text"],
         "limited": bool(E.gain < 0.97),
         "error": E.error,
@@ -323,6 +430,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.out(
                 {
                     "pos": E.scene.P.round(4).tolist(),
+                    "scene": scenery(),
                     "off": np.nonzero(E.scene.off)[0].tolist(),
                     "programs": [
                         {"id": k, "name": v[0], "group": v[1], "about": v[2], "needs": v[3].split()}
@@ -506,7 +614,7 @@ def main():
     )
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
     print(f"this computer: http://localhost:{LOCAL}", flush=True)
-    for f in (E.run, E.watch, E.see, serve_tablet):
+    for f in (E.run, E.watch, E.see, E.clock, serve_tablet):
         threading.Thread(target=f, daemon=True).start()
     try:
         local.serve_forever()

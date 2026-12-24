@@ -4,13 +4,13 @@ Turn a real Christmas tree into a 3D display. Walk around it with a tablet camer
 every light is in space. Then pick a show from any phone or tablet, play music to it, or stand in front of the camera
 and see yourself on the tree.
 
-![3D shows: vortex, fireworks, cube and planets](docs/3d.gif)
+![3D shows: whirlpool, fireworks, cube and galaxy](docs/3d.gif)
 
-**44 programs in six groups:** 3D, Christmas, Nature, Words, You (camera) and Music (microphone).
+**58 programs in six groups:** 3D, Christmas, Nature, Words, You (camera) and Music (microphone).
 
 | Christmas and nature | Music |
 |---|---|
-| ![Classic tree, candy cane, gift wrap and fire](docs/christmas.gif) | ![Party, equalizer, beat waves and disco](docs/music.gif) |
+| ![Classic tree, candy cane, Santa's sleigh and fire](docs/christmas.gif) | ![Party, equalizer, beat waves and disco](docs/music.gif) |
 
 **You, on the tree:** dance to the beat, catch fire, leave echoes, or become a stick figure.
 
@@ -62,6 +62,14 @@ Recalibrate. Hold still when it asks, take a small step sideways, and repeat for
 the old one only if it is clearly good.
 
 The number of lights is fixed at 600 (`N` in `treelights/lights.py` and `treelights/programs.py`).
+
+Presents and other landmarks in the 3D view come from `data/scene.json`. Edit it so the view looks like your room.
+
+## Routine and hours
+
+Tap **Routine** to choose which programs play, in what order and for how long. Under **Hours**, set when the tree turns on
+and off by itself, on which days, and what it plays. It uses the clock of the computer that runs the program. The buttons
+always work: what you choose by hand stays until the next start or end time.
 
 ## Power
 
