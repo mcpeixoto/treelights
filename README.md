@@ -65,9 +65,9 @@ The number of lights is fixed at 600 (`N` in `treelights/lights.py` and `treelig
 
 ## Power
 
-**Check this before you raise the brightness.** The program keeps its estimate under 1450 mA (`BUDGET_MA` in
-`treelights/app.py`), and WLED should have its own limit just above that. Raise both only if the power supply, the plug
-and the wires are all rated for it. A plug that gets warm is a reason to stop.
+**Check this before you raise the brightness.** The program reads the current limit set in WLED (LED Preferences,
+"Maximum PSU current") and keeps its own estimate just under it. Raise that limit only if the power supply, the plug and
+the wires are all rated for it, and go up in steps. A plug that gets warm is a reason to stop.
 
 ## How it works
 

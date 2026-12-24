@@ -150,12 +150,14 @@ def test_program_is_finite_and_visible(k):
 
 
 @pytest.mark.parametrize("k", ["solid", "candy", "fire", "vortex"])
-def test_power_budget_is_never_exceeded(eng, k):
+@pytest.mark.parametrize("ma", [1500, 3000, 6000])
+def test_power_budget_is_never_exceeded(eng, k, ma):
+    eng.limit(ma)
     eng.update({"program": k, "bri": 1.0, "color": "#ffffff", "on": True})
     eng.fade = 1
     for _ in range(60):
         out = eng.frame(1 / 30)
-        assert app.IDLE_MA + out.sum() / 255 * 18.4 * app.WLED_BRI / 255 <= 1500
+        assert app.IDLE_MA + out.sum() / 255 * 18.4 * eng.wled_bri / 255 <= ma
 
 
 def test_off_is_dark(eng):

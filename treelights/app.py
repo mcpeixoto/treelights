@@ -32,9 +32,7 @@ def lan():
 
 
 SAVE = HERE / "settings.json"
-WLED_BRI = 128
-BUDGET_MA = 1450
-IDLE_MA = 600  # keep the total under the 1500 mA limit set in the controller
+IDLE_MA = 600  # what the lights use while dark
 NOTE = {"text": "", "done": False}
 EMPTY = {"jpg": b"", "t": 0.0, "n": 0}
 SRC = {"mac": dict(EMPTY), "phone": dict(EMPTY)}
@@ -65,6 +63,7 @@ class Engine:
             self.cfg.update({k: v for k, v in json.loads(SAVE.read_text()).items() if k in self.cfg})
         except (OSError, ValueError):
             pass
+        self.limit(1500)
         self.scene = load()
         self.out = np.zeros((N, 3), np.uint8)
         self.gain = 1.0
@@ -78,6 +77,11 @@ class Engine:
         self.error = ""
         self.pick(self.cfg["program"] if self.cfg["program"] in PROGRAMS else "vortex")
         self.apply()
+
+    def limit(self, ma):
+        """Follow the power limit set in the controller, and stay just under it."""
+        self.budget = max(ma, IDLE_MA + 100) - 50
+        self.wled_bri = 128 if ma <= 2000 else 255  # half range gives smoother dim colours when power is short
 
     def pick(self, k):
         self.prev = getattr(self, "fn", None)
@@ -130,8 +134,8 @@ class Engine:
             o = np.nan_to_num(self.prev(s)) * (1 - self.fade) + o * self.fade
         o = np.clip(o, 0, 1) * (1 - 0.7 * s.off[:, None])
         lin = o**1.8 * float(c["bri"]) ** 1.5 * bool(c["on"])
-        ma = lin.sum() * 18.4 * WLED_BRI / 255
-        want = min(1.0, (BUDGET_MA - IDLE_MA) / max(ma, 1e-6))
+        ma = lin.sum() * 18.4 * self.wled_bri / 255
+        want = min(1.0, (self.budget - IDLE_MA) / max(ma, 1e-6))
         self.gain = want if want < self.gain else min(want, self.gain + dt * 0.5)
         return (lin * self.gain * 255 + 0.5).astype(np.uint8)
 
@@ -166,9 +170,12 @@ class Engine:
         up = 1e9
         while True:
             i = lights.info()
-            if i and not self.paused and (not self.online or i["uptime"] < up):
+            before = self.wled_bri
+            if i:
+                self.limit(i["leds"].get("maxpwr") or 1500)
+            if i and not self.paused and (not self.online or i["uptime"] < up or before != self.wled_bri):
                 try:
-                    lights.state(on=True, bri=WLED_BRI, transition=0)
+                    lights.state(on=True, bri=self.wled_bri, transition=0)
                     print("lights connected", flush=True)
                 except RuntimeError:
                     i = None
