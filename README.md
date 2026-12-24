@@ -23,7 +23,7 @@ and see yourself on the tree.
 
 The page works in any browser, with a live 3D view of your tree:
 
-![The page: 3D view on the left, programs on the right](docs/page.png)
+![The page: 3D view on the left, programs on the right](docs/page.jpg)
 
 ## What you need
 

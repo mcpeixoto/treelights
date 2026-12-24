@@ -8,9 +8,15 @@ if [ -f .app.pid ]; then
   rm -f .app.pid
 fi
 if [ "$1" = stop ]; then echo "Stopped."; exit 0; fi
+echo "Starting. The first time can take a minute."
 nohup .venv/bin/python -u -m treelights > app.log 2>&1 < /dev/null &
 echo $! > .app.pid
 # a Mac would fall asleep and stop the show
 if command -v caffeinate > /dev/null; then nohup caffeinate -is -w "$(cat .app.pid)" > /dev/null 2>&1 & fi
-sleep 4
+# the first start is slow; wait until the page is there, or the program has stopped
+for _ in $(seq 60); do
+  grep -q "tablet:" app.log && break
+  kill -0 "$(cat .app.pid)" 2>/dev/null || break
+  sleep 1
+done
 cat app.log
