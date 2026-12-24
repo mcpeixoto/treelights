@@ -428,8 +428,8 @@ class Scan:
         try:
             (HERE / "data/views.json").unlink(missing_ok=True)
             subprocess.run([sys.executable, "-m", "treelights.scan", "900"], cwd=HERE, timeout=960)
-            NOTE["text"] = "Calculating the 3D map. This takes a minute..."
-            subprocess.run([sys.executable, "-m", "treelights.solve"], cwd=HERE, timeout=240, check=True)
+            NOTE["text"] = "Calculating the 3D map. This takes a few minutes..."
+            subprocess.run([sys.executable, "-m", "treelights.solve"], cwd=HERE, timeout=900, check=True)
             d = json.loads(f.read_text())
             d["map"] = treemap.same_way(treemap.build(d["leds"]), before)
             q = treemap.quality(d["map"])
