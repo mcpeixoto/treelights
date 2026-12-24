@@ -4,7 +4,7 @@ import pathlib, sys, time
 import cv2, numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
-from treelights.programs import PROGRAMS, load, make
+from treelights.programs import N, PROGRAMS, load, make
 
 
 def draw(c, o, w=150, h=230):
@@ -70,7 +70,7 @@ if __name__ == "__main__":
             )
             c.sound.step(1 / 30)
             o = f(c)
-            assert o.shape == (600, 3) and np.isfinite(o).all(), k
+            assert o.shape == (N, 3) and np.isfinite(o).all(), k
             if n in (40, 95, 150):
                 row.append(draw(c, o))
         slow.append(((time.time() - T) / 181 * 1000, k))

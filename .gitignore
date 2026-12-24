@@ -11,3 +11,6 @@ data/views.json
 app.log
 .app.pid
 contact_sheet.png
+# your own tree
+data/my_tree.json
+data/my_scene.json

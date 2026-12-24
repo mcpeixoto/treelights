@@ -5,6 +5,7 @@ import datetime, hashlib, http.server, json, os, pathlib, random, signal, socket
 import numpy as np
 from . import lights, treemap
 from .programs import BANDS, N, PROGRAMS, load, make
+from .size import fitting_map
 from .stats import Stats
 
 HERE = pathlib.Path(__file__).parent.parent
@@ -33,7 +34,7 @@ def lan():
 
 
 SAVE = HERE / "settings.json"
-IDLE_MA = 600  # what the lights use while dark
+IDLE_MA = N  # what the lights use while dark, about 1 mA each
 ROUTINE = [
     ["vortex", 60],
     ["spread", 60],
@@ -77,10 +78,13 @@ def window(hours, now):
 
 def scenery():
     """Presents and stairs around the tree. Only for the picture on the page."""
-    try:
-        return json.loads((HERE / "data/scene.json").read_text())
-    except (OSError, ValueError):
-        return {"floor": -0.06, "gifts": []}
+    own = HERE / "data/my_scene.json"
+    if own.exists() or not treemap.OWN.exists():  # our presents make no sense around your tree
+        try:
+            return json.loads((own if own.exists() else HERE / "data/scene.json").read_text())
+        except (OSError, ValueError):
+            pass
+    return {"floor": -0.06, "gifts": []}
 
 
 class Engine:
@@ -416,26 +420,27 @@ class Scan:
     busy = False
 
     def run(self):
-        f = treemap.FILE
-        old = f.read_text()
+        f = treemap.OWN
+        old = f.read_text() if f.exists() else None
+        before = fitting_map(N)
         good = False
         E.paused = True
         try:
             (HERE / "data/views.json").unlink(missing_ok=True)
             subprocess.run([sys.executable, "-m", "treelights.scan", "900"], cwd=HERE, timeout=960)
-            NOTE["text"] = "Calculating the 3D map. This takes a minute..."
-            subprocess.run([sys.executable, "-m", "treelights.solve"], cwd=HERE, timeout=240, check=True)
+            NOTE["text"] = "Calculating the 3D map. This takes a few minutes..."
+            subprocess.run([sys.executable, "-m", "treelights.solve"], cwd=HERE, timeout=900, check=True)
             d = json.loads(f.read_text())
-            d["map"] = treemap.same_way(treemap.build(d["leds"]), json.loads(old)["map"])
+            d["map"] = treemap.same_way(treemap.build(d["leds"]), before)
             q = treemap.quality(d["map"])
             print(q, flush=True)
-            good = q["measured"] >= 250 and q["neighbour95"] < 0.2
+            good = q["measured"] >= N * 5 // 12 and q["neighbour95"] < 0.2
             if good:
                 f.write_text(json.dumps(d))
         except Exception as e:
             print("scan failed", repr(e), flush=True)
         if not good:
-            f.write_text(old)
+            f.write_text(old) if old else f.unlink(missing_ok=True)
             NOTE["text"] = (
                 "That scan was not good enough, so I kept the old map. Try again with 12 or more steady views."
             )
@@ -523,7 +528,13 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.out(status())
         if n == "stats":
             return self.out(
-                {**E.stats.view(), "online": bool(E.online), "link": lights.link_kind(), "sent": round(E.fps)}
+                {
+                    **E.stats.view(),
+                    "online": bool(E.online),
+                    "link": lights.link_kind(),
+                    "sent": round(E.fps),
+                    "expected": N,
+                }
             )
         if n == "colors":
             return self.out(E.out.tobytes(), kind="application/octet-stream")

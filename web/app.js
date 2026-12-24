@@ -64,7 +64,7 @@ const SWATCH = {
 let hide = new Set(),
   map,
   st = {},
-  colors = new Uint8Array(1800),
+  colors = new Uint8Array(0),
   group,
   yaw = 0,
   pitch = 0.17,
@@ -399,7 +399,7 @@ function drawStats(s) {
       ['Free memory', some(s.memory, (v) => Math.round(v / 1024) + ' KB')],
       ['Storage', some(s.disk[0], (v) => `${v} of ${s.disk[1]} KB used`)],
       ['Processor', `${s.chip}, ${s.clock} MHz`],
-      ['Lights', s.lights],
+      ['Lights', s.lights === s.expected ? s.lights : `${s.lights} in the light box, ${s.expected} in this program`],
       ['Model', s.product],
       ['Software', 'WLED ' + s.version],
       ['Address', s.address],
@@ -1140,7 +1140,7 @@ function draw(now) {
     };
   const front = scenery(proj, S);
   let m = 12;
-  for (let i = 0; i < 1800; i++) if (colors[i] > m) m = colors[i];
+  for (let i = 0; i < colors.length; i++) if (colors[i] > m) m = colors[i];
   peak += (m - peak) * 0.08;
   const n = map.pos.length,
     P = map.pos

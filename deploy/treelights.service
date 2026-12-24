@@ -1,12 +1,13 @@
-# Runs the tree app all the time on a Linux server, as your own user.
+# Runs the tree app all the time on a Linux server, as your own user. It expects the program in ~/treelights.
 # cp deploy/treelights.service ~/.config/systemd/user/ && systemctl --user enable --now treelights
+# loginctl enable-linger   keeps it running after you log out
 [Unit]
 Description=Tree lights
 After=network-online.target
 
 [Service]
-WorkingDirectory=%h/LuzesNatal
-ExecStart=%h/LuzesNatal/.venv/bin/python -u -m treelights
+WorkingDirectory=%h/treelights
+ExecStart=%h/treelights/.venv/bin/python -u -m treelights
 Restart=always
 RestartSec=5
 MemoryMax=1500M

@@ -2,12 +2,11 @@
 c is the Scene: c.t seconds, c.dt step, c.P positions (z up, tree 0..1 tall, trunk at 0,0), c.u/c.v front coordinates.
 Add one: write a function here and list it in PROGRAMS at the bottom."""
 
-import json, pathlib
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from .size import N, fitting_map
 
 TAU = 2 * np.pi
-N = 600
 
 
 def hsv(h, s=1.0, v=1.0):
@@ -317,8 +316,8 @@ class Snake:
     """A snake that really crawls from light to neighbouring light, hunting apples."""
 
     def __init__(self):
-        self.body = [300]
-        self.goal = 100
+        self.body = [N // 2]
+        self.goal = N // 6
         self.wait = 0.0
         self.size = 14
         self.boom = 0.0
@@ -1224,4 +1223,4 @@ def make(k):
 
 
 def load():
-    return Scene(json.loads((pathlib.Path(__file__).parent.parent / "data/tree.json").read_text())["map"])
+    return Scene(fitting_map(N))

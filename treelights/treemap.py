@@ -1,11 +1,11 @@
-"""Clean the raw 3D positions and prepare them for effects. Reads and updates data/tree.json."""
+"""Clean the raw 3D positions and prepare them for effects."""
 
-import json, pathlib
+import json
 import numpy as np
 from scipy.optimize import least_squares
+from .size import N, OWN, SAMPLE
 
-FILE = pathlib.Path(__file__).parent.parent / "data/tree.json"
-N = 600
+FILE = SAMPLE
 
 
 def straighten(P):
@@ -59,6 +59,8 @@ def build(leds):
 
 def same_way(new, old):
     """Turn a new map so it faces like the old one, wherever the scan started. The scenery and the front then still fit."""
+    if len(new["pos"]) != len(old["pos"]):
+        return new
     A, B = np.array(new["pos"])[:, :2], np.array(old["pos"])[:, :2]
     both = [
         i for i in set(new["measured"]) & set(old["measured"]) if i not in set(new["off_tree"]) | set(old["off_tree"])
@@ -87,7 +89,7 @@ def quality(m):
 
 
 if __name__ == "__main__":
-    d = json.loads(FILE.read_text())
+    d = json.loads(OWN.read_text())
     d["map"] = build(d["leds"])
-    FILE.write_text(json.dumps(d))
+    OWN.write_text(json.dumps(d))
     print(quality(d["map"]), "off tree", len(d["map"]["off_tree"]), "guessed", len(d["map"]["guess"]))
