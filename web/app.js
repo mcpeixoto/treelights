@@ -98,6 +98,7 @@ async function poll() {
       const s = await r.json();
       bad = 0;
       if (!busyInput()) st = s;
+      fresh();
       paint();
     } catch (e) {
       bad++;
@@ -150,6 +151,7 @@ function paint() {
   $('power').textContent = st.on === false ? 'Lights off' : 'Lights on';
   $('power').setAttribute('aria-pressed', st.on !== false);
   $('auto').setAttribute('aria-pressed', !!st.auto);
+  homebar(p);
   $('plan').setAttribute('aria-pressed', !!st.routine_on);
   $('planplay').setAttribute('aria-pressed', !!st.routine_on);
   $('planplay').textContent = st.routine_on ? 'Playing. Tap to stop' : 'Play routine';
@@ -203,6 +205,8 @@ function cards() {
         n.textContent = p.name;
         a.textContent = p.about;
         b.append(i, n, a);
+        if (st.home && st.home.play === 'one' && st.home.program === p.id)
+          b.append(Object.assign(document.createElement('em'), { textContent: 'Default' }));
         b.onclick = () => choose(p);
         return b;
       }),
@@ -226,6 +230,20 @@ async function gear(p) {
 $('start').onclick = () => gear(map.programs.find((p) => p.id === st.program));
 $('mirror').onclick = () => set({ mirror: !st.mirror });
 $('more').onclick = () => {
+  $('homeafter').replaceChildren(
+    pick(
+      [
+        [0, 'Never'],
+        [10, '10 minutes'],
+        [30, '30 minutes'],
+        [60, '1 hour'],
+        [180, '3 hours'],
+      ],
+      st.home_after || 0,
+      'Go back to the default after',
+      (v) => set({ home_after: +v }),
+    ),
+  );
   $('setup').hidden = false;
 };
 $('setupclose').onclick = () => {
@@ -282,6 +300,78 @@ $('auto').onclick = () => {
   }
   set(d);
 };
+// ---- the default look
+const homeName = (h) =>
+  h.play === 'routine'
+    ? 'The routine'
+    : h.play === 'shuffle'
+      ? 'Shuffle'
+      : (map.programs.find((p) => p.id === h.program) || {}).name;
+let undo = null,
+  undoTimer,
+  lastHome = '';
+function homebar(p) {
+  if (!st.home) return;
+  const live = p.needs.includes('camera') || p.needs.includes('mic');
+  $('homename').textContent = homeName(st.home);
+  $('gohome').setAttribute('aria-pressed', !!st.at_home && st.on !== false);
+  $('sethome').disabled = !!st.at_home || live || st.on === false;
+  $('sethome').textContent = st.at_home
+    ? 'This is the default'
+    : live
+      ? 'Needs a tablet, so it cannot be the default'
+      : 'Make this the default';
+  const key = JSON.stringify(st.home);
+  if (key !== lastHome) {
+    lastHome = key;
+    const top = $('list').scrollTop;
+    cards();
+    $('list').scrollTop = top;
+  }
+}
+function said(text, before) {
+  undo = before;
+  $('homenote').firstChild.textContent = text;
+  $('undohome').hidden = !before;
+  $('homenote').hidden = false;
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => ($('homenote').hidden = true), 9000);
+}
+$('gohome').onclick = () => {
+  stopCamera();
+  hush();
+  set({ go_home: true, on: true });
+};
+$('sethome').onclick = async () => {
+  const before = st.home,
+    kind = (p) => p && (p.needs.includes('camera') || p.needs.includes('mic')),
+    now = map.programs.find((p) => p.id === st.program);
+  if (kind(now)) return;
+  const home = {
+    play: st.routine_on ? 'routine' : st.auto ? 'shuffle' : 'one',
+    program: st.program,
+    color: st.color,
+    text: st.text,
+    speed: st.speed,
+    bri: st.bri,
+  };
+  await set({ home });
+  if (JSON.stringify(st.home) === JSON.stringify(home))
+    said(homeName(home) + ' is now the default, with this speed and brightness.', before);
+  else said('That was not saved. Try again.', null);
+};
+$('undohome').onclick = async () => {
+  if (undo) await set({ home: undo });
+  said('Back to ' + homeName(st.home) + '.', null);
+};
+// ---- a new version on the tree computer: reload, but never in the middle of something
+let version = null;
+function fresh() {
+  if (!st.version) return;
+  version = version || st.version;
+  const busy = stream || mic || drag || busyInput() || ['planner', 'setup', 'scanbox'].some((k) => !$(k).hidden);
+  if (version !== st.version && !busy) location.reload();
+}
 // ---- routine and hours
 const TIMES = [15, 30, 45, 60, 90, 120, 180, 300, 600],
   DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
@@ -380,6 +470,7 @@ function planner() {
           [
             ['routine', 'Play the routine'],
             ['shuffle', 'Shuffle the light shows'],
+            ['home', 'Show the default'],
             ['same', 'Whatever was on before'],
           ],
           w.play,
