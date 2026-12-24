@@ -33,8 +33,17 @@ def lan():
 
 SAVE = HERE / "settings.json"
 IDLE_MA = 600  # what the lights use while dark
-ROUTINE = [["classic", 90], ["sleigh", 60], ["snowfall", 60], ["galaxy", 45], ["train", 60], ["fireworks", 60]]
-ROUTINE += [["candy", 45], ["aurora", 60], ["donut", 45], ["fairy", 60], ["heart", 30], ["gift", 45]]
+ROUTINE = [
+    ["vortex", 60],
+    ["spread", 60],
+    ["whirlpool", 60],
+    ["slicer", 45],
+    ["lighthouse", 45],
+    ["fireworks", 60],
+    ["galaxy", 45],
+]
+ROUTINE += [["storm", 45], ["sweep", 45], ["door", 45], ["comets", 45], ["cube", 45], ["sleigh", 60], ["donut", 45]]
+ROUTINE += [["plasma", 45], ["helix", 45], ["ripples", 45]]
 NOTE = {"text": "", "done": False}
 EMPTY = {"jpg": b"", "t": 0.0, "n": 0}
 SRC = {"mac": dict(EMPTY), "phone": dict(EMPTY)}
@@ -90,7 +99,7 @@ class Engine:
             "routine_on": False,
             "routine": ROUTINE,
             "hours_on": False,
-            "hours": [{"from": "17:00", "to": "23:30", "days": [0, 1, 2, 3, 4, 5, 6], "play": "routine"}],
+            "hours": [{"from": "18:00", "to": "00:00", "days": [0, 1, 2, 3, 4, 5, 6], "play": "routine"}],
             "window": None,
             "home": {
                 "play": "one",
@@ -241,6 +250,7 @@ class Engine:
             "home": home,
             "home_after": lambda v: type(v) is int and 0 <= v <= 1440,
             "go_home": lambda v: v is True,
+            "step": lambda v: type(v) is int and 0 <= v < len(d.get("routine", self.cfg["routine"])),
             "routine": steps,
             "routine_on": lambda v: isinstance(v, bool),
             "hours": hours,
@@ -262,6 +272,8 @@ class Engine:
         self.touched = time.time()
         with self.lock:
             for k, v in d.items():
+                if k == "step":
+                    continue
                 if k == "go_home":
                     self.go_home()
                 elif k == "program":
@@ -274,10 +286,18 @@ class Engine:
                 self.cfg["auto"] = False
                 self.step = -1
                 self.next_step()
+            if "step" in d:  # play the routine from here
+                self.cfg.update(routine_on=True, auto=False, on=True)
+                self.step = d["step"] - 1
+                self.next_step()
             self.apply()
             self.save()
         if "hours" in d or "hours_on" in d:
-            self.follow_hours()
+            if self.cfg["hours_on"] and not window(self.cfg["hours"], datetime.datetime.now()):
+                self.cfg["window"] = "closed"  # setting this up at another time of day must not switch the lights off
+                self.save()
+            else:
+                self.follow_hours()
 
     def frame(self, dt):
         s, c = self.scene, self.cfg

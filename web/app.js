@@ -154,9 +154,7 @@ function paint() {
   homebar(p);
   $('plan').setAttribute('aria-pressed', !!st.routine_on);
   $('planplay').setAttribute('aria-pressed', !!st.routine_on);
-  $('planplay').textContent = st.routine_on ? 'Playing. Tap to stop' : 'Play routine';
-  $('hourson').setAttribute('aria-pressed', !!st.hours_on);
-  $('hourson').textContent = st.hours_on ? 'On: the tree follows these hours' : 'Off: tap to follow these hours';
+  $('planplay').textContent = st.routine_on ? 'Stop' : 'Play';
   [...$('steps').children].forEach((li, i) => li.classList.toggle('now', !!st.routine_on && i === st.step));
   $('front').hidden = Math.abs(turn(yaw - (st.front || 0))) < 0.12;
   if (!busyInput()) {
@@ -393,45 +391,170 @@ const TIMES = [15, 30, 45, 60, 90, 120, 180, 300, 600],
     const b = el('button', { type: 'button', textContent: text, onclick, ...props });
     b.setAttribute('aria-label', label);
     return b;
-  };
+  },
+  swatch = (id) => {
+    const i = el('i', {});
+    i.style.background = `linear-gradient(90deg,${SWATCH[id] || '#666,#999'})`;
+    return i;
+  },
+  long = (n) => (n < 60 ? n + ' s' : n / 60 + ' min');
 let steps = [],
-  hours = [];
+  hours = [],
+  noteTimer;
 async function keep(d) {
-  Object.assign(st, d);
-  paint();
+  let text = 'Saved';
   try {
     const r = await post('set', JSON.stringify(d));
     if (r.ok) st = await r.json();
-    $('plannote').textContent = r.ok ? 'Saved' : 'That was not saved. Check the start and end times are different.';
+    else text = 'Not saved. The start and end times must be different.';
   } catch (e) {
-    $('plannote').textContent = 'Not saved: the tree computer is not answering.';
+    text = 'Not saved. The tree computer is not answering.';
   }
+  $('plannote').textContent = text;
+  clearTimeout(noteTimer);
+  if (text === 'Saved') noteTimer = setTimeout(() => ($('plannote').textContent = ''), 1500);
+  hoursline();
   paint();
 }
+function hoursline() {
+  const w = hours[0],
+    d = w ? w.days.length : 0,
+    when = d === 7 ? 'Every day' : d ? w.days.map((i) => DAYS[i]).join(', ') : 'No days chosen';
+  $('hourson').setAttribute('aria-checked', !!st.hours_on);
+  $('hourstitle').textContent = w ? `${when}, ${w.from} to ${w.to}` : 'No hours yet';
+  $('hoursnote').textContent = !w
+    ? 'Add hours below'
+    : (st.hours_on ? 'The tree turns on and off by itself' : 'Off. The tree only follows the buttons') +
+      (hours.length > 1 ? `, plus ${hours.length - 1} more` : '');
+}
+function saveSteps() {
+  planner();
+  return keep({ routine: steps });
+}
+function saveHours() {
+  drawHours();
+  return keep({ hours });
+}
 function planner() {
-  const shows = map.programs
-      .filter((p) => !p.needs.includes('camera') && !p.needs.includes('mic'))
-      .map((p) => [p.id, p.name]),
-    secs = (n) => (n < 60 ? n + ' s' : n % 60 ? n / 60 + ' min' : n / 60 + ' min'),
-    saveSteps = () => (keep({ routine: steps }), planner()),
-    saveHours = () => (keep({ hours }), planner());
-  $('steps').replaceChildren(
-    ...steps.map((q, i) =>
-      el(
-        'li',
-        {},
-        pick(shows, q[0], 'Program ' + (i + 1), (v) => ((q[0] = v), saveSteps())),
-        pick(
-          [...new Set([...TIMES, +q[1]])].sort((a, b) => a - b).map((n) => [n, secs(n)]),
-          q[1],
-          'How long',
-          (v) => ((q[1] = +v), saveSteps()),
-        ),
-        btn('\u2191', 'Move up', () => (steps.splice(i - 1, 0, ...steps.splice(i, 1)), saveSteps()), { disabled: !i }),
-        btn('\u00d7', 'Remove', () => (steps.splice(i, 1), saveSteps()), { disabled: steps.length < 2 }),
-      ),
+  const total = steps.reduce((t, q) => t + +q[1], 0),
+    same = steps.every((q) => q[1] === steps[0][1]);
+  $('total').textContent =
+    `${steps.length} program${steps.length === 1 ? '' : 's'}, ${Math.max(1, Math.round(total / 60))} min`;
+  $('every').replaceChildren(
+    pick(
+      [...(same ? [] : [['', 'Mixed times']]), ...TIMES.map((n) => [n, long(n) + ' each'])],
+      same && steps[0] ? steps[0][1] : '',
+      'Time for every program',
+      (v) => {
+        if (v) steps.forEach((q) => (q[1] = +v));
+        saveSteps();
+      },
     ),
   );
+  $('steps').replaceChildren(
+    ...steps.map((q, i) => {
+      const p = map.programs.find((x) => x.id === q[0]),
+        grip = btn('\u2261', `Move ${p.name}. Use the arrow keys or drag`, null, { className: 'grip' }),
+        li = el(
+          'li',
+          {},
+          grip,
+          swatch(p.id),
+          btn(p.name, `Play the routine from ${p.name}`, () => (stopCamera(), hush(), keep({ step: i })), {
+            className: 'name',
+          }),
+          pick(
+            [...new Set([...TIMES, +q[1]])].sort((a, b) => a - b).map((n) => [n, long(n)]),
+            q[1],
+            `Time for ${p.name}`,
+            (v) => ((q[1] = +v), saveSteps()),
+          ),
+          btn('\u00d7', `Remove ${p.name}`, () => (steps.splice(i, 1), saveSteps()), { disabled: steps.length < 2 }),
+        );
+      li.step = q;
+      grip.onpointerdown = (e) => hold(e, li, grip);
+      grip.onkeydown = (e) => {
+        const to = i + (e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0);
+        if (to === i || to < 0 || to >= steps.length) return;
+        e.preventDefault();
+        steps.splice(to, 0, ...steps.splice(i, 1));
+        saveSteps();
+        $('steps').children[to].firstChild.focus();
+      };
+      return li;
+    }),
+  );
+  const shows = map.programs.filter((p) => !p.needs.includes('camera') && !p.needs.includes('mic'));
+  $('gallery').replaceChildren(
+    ...[...new Set(shows.map((p) => p.group))].flatMap((g) => [
+      el('h4', { textContent: g }),
+      el(
+        'div',
+        { className: 'chips' },
+        ...shows
+          .filter((p) => p.group === g)
+          .map((p) => {
+            const at = steps.findIndex((q) => q[0] === p.id),
+              b = el(
+                'button',
+                { type: 'button', className: at < 0 ? '' : 'in' },
+                swatch(p.id),
+                el('span', { textContent: p.name }),
+              );
+            b.setAttribute('aria-pressed', at >= 0);
+            b.onclick = () => {
+              if (at < 0) steps.push([p.id, same && steps[0] ? steps[0][1] : 45]);
+              else if (steps.length > 1) steps = steps.filter((q) => q[0] !== p.id);
+              saveSteps();
+            };
+            return b;
+          }),
+      ),
+    ]),
+  );
+  paint();
+}
+function hold(e, li, grip) {
+  // drag a row up or down; the list is saved when it is dropped
+  e.preventDefault();
+  const list = $('steps'),
+    box =
+      list.closest('.cols').scrollHeight > list.closest('.cols').clientHeight + 4
+        ? list.closest('.cols')
+        : list.closest('section');
+  let y = e.clientY,
+    timer = 0;
+  grip.setPointerCapture(e.pointerId);
+  li.classList.add('held');
+  const place = () => {
+    const next = [...list.children].find((q) => q !== li && y < q.getBoundingClientRect().top + q.offsetHeight / 2);
+    if (li.nextElementSibling !== (next || null)) {
+      list.insertBefore(li, next || null);
+      grip.setPointerCapture(e.pointerId);
+    }
+  };
+  const edge = () => {
+    const r = box.getBoundingClientRect(),
+      by = y < r.top + 60 ? -9 : y > r.bottom - 60 ? 9 : 0;
+    if (by) {
+      box.scrollTop += by;
+      place();
+    }
+    timer = requestAnimationFrame(edge);
+  };
+  timer = requestAnimationFrame(edge);
+  grip.onpointermove = (m) => {
+    y = m.clientY;
+    place();
+  };
+  grip.onpointerup = grip.onpointercancel = () => {
+    cancelAnimationFrame(timer);
+    grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+    steps = [...list.children].map((q) => q.step);
+    saveSteps();
+  };
+}
+function drawHours() {
   $('hours').replaceChildren(
     ...hours.map((w, i) => {
       const time = (k, label) => {
@@ -463,7 +586,7 @@ function planner() {
           time('from', 'On at'),
           'to',
           time('to', 'Off at'),
-          btn('\u00d7', 'Remove', () => (hours.splice(i, 1), saveHours()), { className: 'drop' }),
+          btn('\u00d7', 'Remove these hours', () => (hours.splice(i, 1), saveHours()), { className: 'drop' }),
         ),
         el('div', { className: 'days' }, ...DAYS.map((_, d) => day(d))),
         pick(
@@ -480,15 +603,14 @@ function planner() {
       );
     }),
   );
-  paint();
+  hoursline();
 }
 $('plan').onclick = () => {
   steps = structuredClone(st.routine || []);
   hours = structuredClone(st.hours || []);
   $('plannote').textContent = '';
-  $('hoursnote').textContent =
-    'You can still use the buttons at any time. What you choose stays until the next start or end time.';
   planner();
+  drawHours();
   $('planner').hidden = false;
 };
 $('planclose').onclick = () => {
@@ -497,18 +619,17 @@ $('planclose').onclick = () => {
 $('planplay').onclick = () => {
   stopCamera();
   hush();
-  keep(st.routine_on ? { routine_on: false } : { routine_on: true, on: true });
-};
-$('addstep').onclick = () => {
-  steps.push(['classic', 60]);
-  keep({ routine: steps });
-  planner();
+  keep(st.routine_on && st.on !== false ? { routine_on: false } : { routine_on: true, on: true });
 };
 $('hourson').onclick = () => keep({ hours_on: !st.hours_on });
+$('hoursedit').onclick = () => {
+  const open = ($('hoursbox').hidden = !$('hoursbox').hidden);
+  $('hoursedit').setAttribute('aria-expanded', !open);
+  $('hoursedit').textContent = open ? 'Change hours' : 'Hide hours';
+};
 $('addhours').onclick = () => {
   hours.push({ from: '07:00', to: '09:00', days: [0, 1, 2, 3, 4], play: 'routine' });
-  keep({ hours });
-  planner();
+  saveHours();
 };
 // ---- which way we look
 const turn = (a) => Math.atan2(Math.sin(a), Math.cos(a));

@@ -69,22 +69,36 @@
         ><button id="scanclose" type="button">Close</button>
       </div>
     </div>
-    <div id="planner" class="cover" hidden role="dialog" aria-modal="true" aria-label="Routine and hours">
-      <div class="sheet">
-        <div class="head">
-          <h2>Routine</h2>
-          <button id="planclose" type="button">Done</button>
-        </div>
-        <p>Plays these one after the other, then starts again.</p>
-        <button id="planplay" type="button" aria-pressed="false">Play routine</button>
-        <ol id="steps"></ol>
-        <button id="addstep" type="button">Add a program</button>
-        <h2>Hours</h2>
-        <p id="hoursnote"></p>
-        <button id="hourson" type="button" aria-pressed="false">Turn on and off by itself</button>
-        <div id="hours"></div>
-        <button id="addhours" type="button">Add hours</button>
+    <div id="planner" hidden role="dialog" aria-modal="true" aria-label="Routine">
+      <header class="bar">
+        <h2>Routine</h2>
         <p id="plannote" role="status"></p>
+        <button id="planplay" type="button" aria-pressed="false">Play</button>
+        <button id="planclose" type="button">Done</button>
+      </header>
+      <div class="cols">
+        <section>
+          <div class="card">
+            <button id="hourson" class="switch" type="button" role="switch" aria-checked="false">
+              <span><b id="hourstitle"></b><small id="hoursnote"></small></span><i></i>
+            </button>
+            <button id="hoursedit" class="link" type="button" aria-expanded="false">Change hours</button>
+            <div id="hoursbox" hidden>
+              <div id="hours"></div>
+              <button id="addhours" type="button">Add more hours</button>
+            </div>
+          </div>
+          <div class="sum">
+            <h3 id="total"></h3>
+            <span id="every"></span>
+          </div>
+          <ol id="steps"></ol>
+          <p class="hint">Drag the handle to change the order. Tap a name to see it on the tree.</p>
+        </section>
+        <section>
+          <h3>Tap to add</h3>
+          <div id="gallery"></div>
+        </section>
       </div>
     </div>
     <div id="setup" class="cover" hidden role="dialog" aria-modal="true" aria-label="Setup">

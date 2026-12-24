@@ -254,6 +254,7 @@ def test_hours_switch_the_lights_but_respect_people(eng, monkeypatch):
         {"hours": [{"from": "17:00", "to": "23:00", "days": list(range(7)), "play": "routine"}], "hours_on": True}
     )
     monkeypatch.undo()
+    eng.cfg["window"] = None
     eng.follow_hours(at(0, "16:00"))
     assert eng.cfg["on"] is False
     eng.follow_hours(at(0, "17:00"))
@@ -364,3 +365,28 @@ def test_hours_can_show_the_default(eng):
     eng.follow_hours(at(0, "18:00"))
     assert eng.cfg["on"] and eng.at_home()
     eng.cfg.update(hours_on=False, window=None)
+
+
+def test_routine_can_start_at_any_step(eng):
+    eng.update({"routine": [["fire", 10], ["candy", 20], ["cube", 20]], "on": False})
+    eng.update({"step": 1})
+    assert eng.cfg["on"] and eng.cfg["routine_on"] and eng.cfg["program"] == "candy" and eng.step == 1
+    with pytest.raises(ValueError):
+        eng.update({"step": 3})
+    eng.update({"routine_on": False})
+
+
+def test_setting_hours_outside_them_leaves_the_lights_alone(eng):
+    now = datetime.datetime.now()
+    other = [{"from": "10:00", "to": "11:00", "days": [(now.weekday() + 3) % 7], "play": "same"}]
+    eng.update({"on": True, "hours": other, "hours_on": True})
+    eng.follow_hours()
+    assert eng.cfg["on"] is True
+    eng.update({"hours_on": False})
+
+
+def test_six_to_midnight_every_day():
+    w = [{"from": "18:00", "to": "00:00", "days": list(range(7)), "play": "routine"}]
+    for d in range(6):
+        assert app.window(w, at(d, "18:00")) and app.window(w, at(d, "23:59"))
+        assert not app.window(w, at(d, "00:00")) and not app.window(w, at(d, "17:59"))
