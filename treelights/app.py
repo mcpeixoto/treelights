@@ -1,7 +1,7 @@
 """The tree app. Tablet: http://<this computer's address>:8000   This computer: http://localhost:18791
 Draws the programs, sends them to the lights, serves the page, and tracks people from the tablet camera."""
 
-import datetime, http.server, json, os, pathlib, random, signal, socket, ssl, subprocess, sys, threading, time
+import datetime, hashlib, http.server, json, os, pathlib, random, signal, socket, ssl, subprocess, sys, threading, time
 import numpy as np
 from . import lights, treemap
 from .programs import BANDS, N, PROGRAMS, load, make
@@ -92,6 +92,15 @@ class Engine:
             "hours_on": False,
             "hours": [{"from": "17:00", "to": "23:30", "days": [0, 1, 2, 3, 4, 5, 6], "play": "routine"}],
             "window": None,
+            "home": {
+                "play": "one",
+                "program": "classic",
+                "color": "#ff2a1a",
+                "text": "HELLO",
+                "speed": 1.0,
+                "bri": 1.0,
+            },
+            "home_after": 0,
         }
         try:
             self.cfg.update({k: v for k, v in json.loads(SAVE.read_text()).items() if k in self.cfg})
@@ -110,6 +119,7 @@ class Engine:
         self.since = time.time()
         self.error = ""
         self.step = -1
+        self.touched = self.fed = time.time()  # last choice by a person, last picture or sound
         self.pick(self.cfg["program"] if self.cfg["program"] in PROGRAMS else "vortex")
         self.apply()
 
@@ -125,6 +135,42 @@ class Engine:
         self.fade = 0.0 if self.prev else 1.0
         self.since = time.time()
         self.scene.t = 0.0
+
+    def go_home(self):
+        """Show the default look: a program with its settings, the routine, or shuffle."""
+        h = self.cfg["home"]
+        with self.lock:
+            self.cfg.update({k: h[k] for k in ("color", "text", "speed", "bri")})
+            self.cfg["routine_on"], self.cfg["auto"] = h["play"] == "routine", h["play"] == "shuffle"
+            self.step = -1
+            if h["play"] == "routine":
+                self.next_step()
+            elif self.cfg["program"] != h["program"]:
+                self.pick(h["program"])
+            self.apply()
+
+    def at_home(self):
+        c, h = self.cfg, self.cfg["home"]
+        play = "routine" if c["routine_on"] else "shuffle" if c["auto"] else "one"
+        same = all(c[k] == h[k] for k in ("speed", "bri"))
+        needs = PROGRAMS[h["program"]][3]
+        if play == "one":
+            same = same and c["program"] == h["program"] and all(c[k] == h[k] for k in ("color", "text") if k in needs)
+        return play == h["play"] and same
+
+    def go_home_when_idle(self, now=None):
+        """Go back when a camera or music program lost its tablet, or when nobody has chosen anything for a while."""
+        now = now or time.time()
+        if not self.cfg["on"] or Scan.busy:
+            return
+        needs = set(PROGRAMS[self.cfg["program"]][3].split())
+        lost = needs & {"camera", "mic"} and now - max(self.fed, self.touched) > 120
+        after = self.cfg["home_after"] * 60
+        playing = self.cfg["auto"] or self.cfg["routine_on"]
+        idle = after and not playing and not (needs & {"camera", "mic"}) and now - self.touched > after
+        if (lost or idle) and not self.at_home():
+            self.go_home()
+            self.save()
 
     def next_step(self):
         steps = self.cfg["routine"]
@@ -149,7 +195,9 @@ class Engine:
             self.cfg["window"] = key
             if w:
                 self.cfg["on"] = True
-                if w["play"] in ("routine", "shuffle"):
+                if w["play"] == "home":
+                    self.go_home()
+                elif w["play"] in ("routine", "shuffle"):
                     self.cfg["routine_on"], self.cfg["auto"] = w["play"] == "routine", w["play"] == "shuffle"
                     self.step = -1
                     if w["play"] == "routine":
@@ -176,11 +224,23 @@ class Engine:
                 set(q) == {"from", "to", "days", "play"}
                 and minutes(q["from"]) != minutes(q["to"])
                 and all(type(d) is int and 0 <= d <= 6 for d in q["days"])
-                and q["play"] in ("routine", "shuffle", "same")
+                and q["play"] in ("home", "routine", "shuffle", "same")
             )
             return isinstance(v, list) and len(v) <= 12 and all(good(q) for q in v)
 
+        def home(v):
+            needs = set(PROGRAMS[v["program"]][3].split())
+            return (
+                set(v) == {"play", "program", "color", "text", "speed", "bri"}
+                and v["play"] in ("one", "routine", "shuffle")
+                and not needs & {"camera", "mic"}
+                and all(ok[k](v[k]) for k in ("color", "text", "speed", "bri"))
+            )
+
         ok = {
+            "home": home,
+            "home_after": lambda v: type(v) is int and 0 <= v <= 1440,
+            "go_home": lambda v: v is True,
             "routine": steps,
             "routine_on": lambda v: isinstance(v, bool),
             "hours": hours,
@@ -199,9 +259,12 @@ class Engine:
         for k, v in d.items():
             if k not in ok or not ok[k](v):
                 raise ValueError(k)
+        self.touched = time.time()
         with self.lock:
             for k, v in d.items():
-                if k == "program":
+                if k == "go_home":
+                    self.go_home()
+                elif k == "program":
                     self.pick(v) if v != self.cfg["program"] else None
                 else:
                     self.cfg[k] = v
@@ -266,6 +329,7 @@ class Engine:
         while True:
             try:
                 self.follow_hours()
+                self.go_home_when_idle()
             except Exception as e:
                 self.error = f"hours: {e!r}"
                 print(self.error, flush=True)
@@ -279,6 +343,9 @@ class Engine:
             before = self.wled_bri
             if i:
                 self.limit(i["leds"].get("maxpwr") or 1500)
+            if i and i["uptime"] < up and i["uptime"] < 90 and not self.paused:
+                self.go_home()  # the light box was just plugged in
+                self.save()
             if i and not self.paused and (not self.online or i["uptime"] < up or before != self.wled_bri):
                 try:
                     lights.state(on=True, bri=self.wled_bri, transition=0)
@@ -372,6 +439,8 @@ def status():
         "fps": round(E.fps),
         "person": p is not None,
         "scanning": Scan.busy,
+        "at_home": E.at_home(),
+        "version": VERSION,
         "step": E.step,
         "note": NOTE["text"],
         "limited": bool(E.gain < 0.97),
@@ -385,6 +454,10 @@ STATIC = {
     "icon.svg": ("web/icon.svg", "image/svg+xml"),
     "app.css": ("web/app.css", "text/css; charset=utf-8"),
 }
+
+
+# pages that are already open reload themselves when this changes
+VERSION = hashlib.sha256(b"".join((HERE / f).read_bytes() for f, _ in STATIC.values())).hexdigest()[:12]
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -465,6 +538,8 @@ class H(http.server.BaseHTTPRequestHandler):
             if note:
                 NOTE.update(text=body.decode(), done=False if self.headers.get("X-Reset") else NOTE["done"])
                 return self.out()
+            if n in ("frame", "audio"):
+                E.fed = time.time()
             if n == "frame":
                 SRC[self.src] = {"jpg": body, "t": float(self.headers["X-T"]), "n": SRC[self.src]["n"] + 1}
                 return self.out({"note": NOTE["text"], "person": E.scene.person is not None, "scanning": Scan.busy})

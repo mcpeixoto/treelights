@@ -65,6 +65,12 @@ The number of lights is fixed at 600 (`N` in `treelights/lights.py` and `treelig
 
 Presents and other landmarks in the 3D view come from `data/scene.json`. Edit it so the view looks like your room.
 
+## The default
+
+Choose a program, set its colour, speed and brightness, and tap **Make this the default**. The routine or shuffle can be
+the default too. The tree shows it when the light box is plugged in, when Hours say so, and when a camera or music program
+has been without a tablet for two minutes. Tap **Default** to go back to it at any time.
+
 ## Routine and hours
 
 Tap **Routine** to choose which programs play, in what order and for how long. Under **Hours**, set when the tree turns on

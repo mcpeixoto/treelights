@@ -304,3 +304,63 @@ def test_new_scan_keeps_facing_the_same_way():
     P[:, :2] = P[:, :2] @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
     new = treemap.same_way({**old, "pos": P.tolist()}, old)
     assert np.abs(np.array(new["pos"]) - old["pos"]).max() < 1e-3
+
+
+HOME = {"play": "one", "program": "marquee", "color": "#00ff00", "text": "HI", "speed": 1.5, "bri": 0.6}
+
+
+def test_default_restores_the_whole_look(eng):
+    eng.update({"home": HOME, "program": "fire", "color": "#ff0000", "text": "X", "speed": 0.5, "bri": 1.0, "on": True})
+    assert not eng.at_home()
+    eng.update({"go_home": True})
+    assert eng.at_home() and {k: eng.cfg[k] for k in HOME if k != "play"} == {
+        k: v for k, v in HOME.items() if k != "play"
+    }
+    eng.update({"speed": 2.0})
+    assert not eng.at_home()
+
+
+@pytest.mark.parametrize("play", ["routine", "shuffle"])
+def test_routine_and_shuffle_can_be_the_default(eng, play):
+    eng.update({"home": {**HOME, "play": play}, "auto": False, "routine_on": False})
+    eng.update({"go_home": True})
+    assert eng.at_home() and eng.cfg["routine_on"] == (play == "routine") and eng.cfg["auto"] == (play == "shuffle")
+    eng.update({"routine_on": False, "auto": False, "home": HOME})
+
+
+def test_left_alone_goes_back_to_the_default(eng):
+    eng.update({"home": HOME, "home_after": 0, "program": "party"})
+    t = eng.touched = eng.fed = 1000.0
+    eng.go_home_when_idle(t + 100)
+    assert eng.cfg["program"] == "party"
+    eng.fed = t + 100  # the tablet is still sending sound
+    eng.go_home_when_idle(t + 200)
+    assert eng.cfg["program"] == "party"
+    eng.go_home_when_idle(t + 230)
+    assert eng.at_home()
+    eng.update({"program": "fire"})
+    eng.touched = t
+    eng.go_home_when_idle(t + 99999)
+    assert eng.cfg["program"] == "fire"  # "never" means never
+    eng.update({"home_after": 10})
+    eng.touched = t
+    eng.go_home_when_idle(t + 599)
+    assert eng.cfg["program"] == "fire"
+    eng.go_home_when_idle(t + 601)
+    assert eng.at_home()
+    eng.update({"home_after": 0})
+
+
+def test_bad_defaults_are_refused(eng):
+    for q in ({"program": "mirror"}, {"program": "nope"}, {"play": "x"}, {"speed": 99}, {"color": "red"}, {"extra": 1}):
+        with pytest.raises((ValueError, KeyError)):
+            eng.update({"home": {**HOME, **q}})
+
+
+def test_hours_can_show_the_default(eng):
+    eng.cfg.update(
+        hours_on=True, window="closed", on=False, hours=[{"from": "17:00", "to": "23:00", "days": [0], "play": "home"}]
+    )
+    eng.follow_hours(at(0, "18:00"))
+    assert eng.cfg["on"] and eng.at_home()
+    eng.cfg.update(hours_on=False, window=None)
